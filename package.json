@@ -1,0 +1,82 @@
+{
+  "name": "relaydesk",
+  "productName": "Brewhouse",
+  "version": "0.5.4",
+  "private": true,
+  "type": "module",
+  "main": "src/main/main.js",
+  "scripts": {
+    "build": "esbuild src/ui/app.jsx --bundle --outfile=dist/app.js --jsx=automatic --define:process.env.NODE_ENV=\\\"production\\\" --minify",
+    "start": "npm run build && electron .",
+    "test": "node --test test/core.test.js",
+    "check-windows": "node test/windows-check.js",
+    "dev": "node scripts/dev.mjs",
+    "typecheck": "tsc --noEmit --allowJs --module nodenext --target es2023 --lib es2023,dom,dom.iterable --skipLibCheck --types node src/core/controllerBoard.js src/core/controllerSettings.js src/core/controllerAccounts.js src/core/chatList.js src/core/files.js src/core/music.js src/core/lyrics.js",
+    "installer": "node scripts/installer.mjs",
+    "release": "node scripts/release.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "0.28.2",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-css": "^6.3.1",
+    "@codemirror/lang-html": "^6.4.12",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/lang-python": "^6.2.1",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/merge": "^6.13.0",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/theme-one-dark": "^6.1.3",
+    "@codemirror/view": "^6.44.3",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "codemirror": "^6.0.2",
+    "electron-updater": "^6.8.11",
+    "node-pty": "^1.1.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "build": {
+    "appId": "Brewhouse.Desktop",
+    "productName": "Brewhouse",
+    "directories": {
+      "output": "release"
+    },
+    "asar": false,
+    "npmRebuild": false,
+    "files": [
+      "package.json",
+      "src/**",
+      "assets/**",
+      "dist/**"
+    ],
+    "extraResources": [
+      {
+        "from": "release/.node/node.exe",
+        "to": "node.exe"
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Brewhouse-Setup.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Khairul-Aqib",
+        "repo": "Brewhouse-releases"
+      }
+    ]
+  }
+}

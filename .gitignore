@@ -1,0 +1,29 @@
+# Dependencies and build output
+node_modules/
+dist/
+release/
+
+# Archived snapshots and packaged builds
+*.zip
+
+# Logs, caches, coverage
+*.log
+coverage/
+.cache/
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# OS and editor files
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/
+.idea/
+
+# Mockups, pictures and notes the AIs make, and design tool state. Kept on this PC only.
+Claude outputs/
+.impeccable/

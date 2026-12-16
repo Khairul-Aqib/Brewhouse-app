@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#17100e">
+  <title>Brewhouse</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icon-192.png">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/music.css">
+</head>
+<body>
+  <header><button id="back" aria-label="Back" hidden>←</button><img id="logo" src="/characters/espresso-idle.png" alt=""><div><b id="title">Brewhouse</b><small id="sub"></small></div><button id="ring" type="button" aria-label="Usage limits" aria-expanded="false" hidden></button><a id="open-music" href="#music" aria-label="Music" hidden>♫</a><button id="refresh" type="button" aria-label="Refresh" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg></button><button id="more" type="button" aria-label="More" aria-expanded="false" hidden>⋯</button></header>
+  <div id="menu" hidden></div>
+  <div id="usage" hidden></div>
+  <main id="main"></main>
+  <div id="jump"><button id="down" type="button" aria-label="Go to the latest message" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 6 6 6-6M6 12l6 6 6-6"/></svg></button></div>
+  <nav id="dock" aria-label="Sections" hidden><a href="#" class="on" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></svg>Home</a><a href="#n" class="add" aria-label="New task">+</a><a href="#boards"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h4v16H4zm6 0h4v10h-4zm6 0h4v13h-4z"/></svg>Board</a></nav>
+  <section id="sheet" aria-live="assertive" hidden></section>
+  <section id="checkin" aria-label="Last time" hidden></section>
+  <section id="later" aria-label="Scheduled message" hidden></section>
+  <footer id="composer" hidden>
+    <div id="picker" role="menu" hidden></div>
+    <div id="slash" aria-label="Saved messages" hidden></div>
+    <p id="said" role="status"></p>
+    <div id="attached"></div>
+    <input id="files" type="file" multiple hidden>
+    <div class="writing"><div id="behind" aria-hidden="true" hidden></div><textarea id="text" rows="2" maxlength="20000" aria-label="Message"></textarea></div>
+    <div class="tools">
+      <button id="attach" type="button" aria-label="Attach files">+</button>
+      <button id="chip" type="button" aria-haspopup="menu" aria-expanded="false"></button>
+      <button id="stop" type="button" aria-label="Stop" hidden>■</button>
+      <button id="send" type="button" aria-label="Send">↑</button>
+    </div>
+  </footer>
+  <script src="/music.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
