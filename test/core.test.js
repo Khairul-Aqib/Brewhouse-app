@@ -2735,7 +2735,7 @@ test('publishing makes a draft, uploads latest.yml last, and only then goes publ
 test('a failed upload removes the draft and never goes public', async () => {
   const t = await publishSetup((what, { send }) => what === 'upload Brewhouse-Setup.exe' && (send(500, {}), true));
   try {
-    await t.p.publish(t.folder, '');
+    await t.p.publish(t.folder, 'Notes');
     assert.equal(t.status().state, 'failed');
     assert.ok(t.calls.includes('DELETE /releases/5'));
     assert.ok(!t.calls.some((c) => c.startsWith('PATCH') || c === 'upload latest.yml'));
@@ -2746,7 +2746,7 @@ test('cancelling during an upload removes the draft', async () => {
   let t;
   t = await publishSetup((what) => { if (what !== 'upload Brewhouse-Setup.exe') return false; t.p.cancel(t.folder); return true; });
   try {
-    await t.p.publish(t.folder, '');
+    await t.p.publish(t.folder, 'Notes');
     assert.equal(t.status().state, 'ready');
     assert.equal(t.release(), null);
   } finally { t.close(); }
@@ -2755,7 +2755,7 @@ test('cancelling during an upload removes the draft', async () => {
 test('if the answer to going public is lost, a release that did go public is not deleted', async () => {
   const t = await publishSetup((what, { res }) => what === 'PATCH /releases/5' && (res.socket.destroy(), true));
   try {
-    await t.p.publish(t.folder, '');
+    await t.p.publish(t.folder, 'Notes');
     assert.equal(t.status().state, 'published');
     assert.ok(!t.calls.includes('DELETE /releases/5'));
   } finally { t.close(); }
@@ -2765,12 +2765,12 @@ test('a version that is already on GitHub is left alone, and so are files from a
   const t = await publishSetup();
   try {
     t.set({ id: 9, tag_name: 'v1.2.3', draft: false });
-    await t.p.publish(t.folder, '');
+    await t.p.publish(t.folder, 'Notes');
     assert.match(t.status().error, /already published/);
     assert.deepEqual(t.calls, ['GET /releases']);
     t.set(null);
     writeFileSync(join(t.folder, 'release', 'latest.yml'), 'version: 1.2.2\nsize: 300000\n');
-    await t.p.publish(t.folder, '');
+    await t.p.publish(t.folder, 'Notes');
     assert.match(t.status().error, /not the 1.2.3 build/);
     assert.deepEqual(t.calls, ['GET /releases']);
   } finally { t.close(); }
@@ -2780,7 +2780,7 @@ test('nothing is published for an account that is not signed in here', async () 
   const t = await publishSetup();
   try {
     t.github.accounts = async () => ['someone-else'];
-    await t.p.publish(t.folder, '');
+    await t.p.publish(t.folder, 'Notes');
     assert.match(t.status().error, /not signed in/);
     assert.deepEqual(t.calls, []);
   } finally { t.close(); }
@@ -2813,4 +2813,189 @@ test('Ctrl+T and Ctrl+W are the browser’s tab keys, and Ctrl+Shift+W still goe
   assert.equal(previewKey({ key: 't', control: true }), 'newtab');
   assert.equal(previewKey({ key: 'w', control: true }), 'closetab');
   assert.equal(previewKey({ key: 'W', control: true, shift: true }), 'chat');
+});
+
+// YouTube Music can join the next song onto the same stream, so the <video> clock counts all of them. The player's is per song.
+async function musicPage({ ad = false, player = true } = {}) {
+  const { READ, actionScript, pageScript } = await import('../src/core/music.js');
+  const { runInNewContext } = await import('node:vm');
+  const video = { currentTime: 1758, duration: 1802, paused: false, volume: 1, muted: false };
+  const sought = [];
+  const movie = player ? { getVideoData: () => ({ video_id: 'abc' }), getCurrentTime: () => 38.4, getDuration: () => 215.2, seekTo: (t) => sought.push(t), isMuted: () => false } : null;
+  const store = { dispatch() {} };
+  const document = { querySelector: (q) => ({ video, '#movie_player': movie, '.ad-showing': ad ? {} : null,
+    'ytmusic-player-queue': { queue: { store: { store: { ...store, getState: () => ({ queue: {} }) } } } },
+    'ytmusic-player-bar .previous-button': { click() {} } }[q] ?? null) };
+  const run = (code) => runInNewContext(code, { document, navigator: { mediaSession: { metadata: { title: 'Song', artist: 'A', album: '', artwork: [] } } } });
+  return { video, sought, read: () => run(READ), act: (name, value) => run(actionScript(name, value)), ask: (op, args) => run(pageScript(op, args)) };
+}
+
+test('music: time and length are those of the song, not of everything played so far', async () => {
+  const now = (await musicPage()).read();
+  assert.deepEqual([now.time, now.duration], [38.4, 215.2]);
+});
+
+test('music: without the player, and during an ad, time and length come from the video', async () => {
+  for (const how of [{ player: false }, { ad: true }]) {
+    const now = (await musicPage(how)).read();
+    assert.deepEqual([now.time, now.duration], [1758, 1802]);
+  }
+});
+
+test('music: seeking goes to a time in the song', async () => {
+  const page = await musicPage();
+  page.act('seek', 90);
+  assert.deepEqual([page.sought, page.video.currentTime], [[90], 1758]);
+  const bare = await musicPage({ player: false });
+  bare.act('seek', 90);
+  assert.equal(bare.video.currentTime, 90);
+});
+
+test('music: starting the first song in the queue again goes to the start of the song', async () => {
+  const page = await musicPage();
+  page.ask('jump', { index: 0 });
+  assert.deepEqual([page.sought, page.video.currentTime], [[0], 1758]);
+});
+
+test('zoom: steps like a browser, stops at 50% and 200%, and knows its keys', async () => {
+  const { zoomed, zoomKey, zoomFactor } = await import('../src/core/zoom.js');
+  assert.deepEqual([zoomed(1, 'in'), zoomed(1.1, 'in'), zoomed(2, 'in')], [1.1, 1.25, 2]);
+  assert.deepEqual([zoomed(1, 'out'), zoomed(0.5, 'out'), zoomed(1.75, 'reset')], [0.9, 0.5, 1]);
+  assert.deepEqual([zoomFactor(9), zoomFactor(0.1), zoomFactor(NaN), zoomFactor(1.25)], [2, 0.5, 1, 1.25]);
+  const press = (key, more = {}) => zoomKey({ key, control: true, ...more });
+  assert.deepEqual(['=', '+', '-', '_', '0', 'a'].map((k) => press(k)), ['in', 'in', 'out', 'out', 'reset', null]);
+  assert.equal(press('-', { control: false }), null);
+  assert.equal(press('-', { alt: true }), null);
+  assert.equal(press('=', { type: 'keyUp' }), null);
+});
+
+test('tray: only a plain press of X hides the window', async () => {
+  const { hidesOnClose } = await import('../src/core/tray.js');
+  const x = { keep: true, quitting: false, restarting: false, updating: false, exiting: false };
+  assert.equal(hidesOnClose(x), true);
+  assert.equal(hidesOnClose({ ...x, keep: false }), false);
+  for (const why of ['quitting', 'restarting', 'updating', 'exiting']) assert.equal(hidesOnClose({ ...x, [why]: true }), false, why);
+});
+
+test('tray: on unless turned off, and remembered', async () => {
+  const { TraySettings } = await import('../src/core/tray.js');
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'brewhouse-tray-'));
+  assert.deepEqual([new TraySettings(dir).keep, new TraySettings(dir).told], [true, false]);
+  new TraySettings(dir).set({ keep: false });
+  new TraySettings(dir).set({ told: true });
+  assert.deepEqual([new TraySettings(dir).keep, new TraySettings(dir).told], [false, true]);
+});
+
+test('tray: the menu offers music only when there is some', async () => {
+  const { trayItems } = await import('../src/core/tray.js');
+  const names = (music) => trayItems(music, {}).map((i) => i.label ?? '-');
+  assert.deepEqual(names(null), ['Open Brewhouse', '-', 'Quit Brewhouse']);
+  assert.deepEqual(names({ playing: true }), ['Open Brewhouse', '-', 'Pause', 'Next song', '-', 'Quit Brewhouse']);
+  assert.equal(names({ playing: false })[2], 'Play');
+});
+
+test('outside files: only a .md or .txt that Windows handed over can be read or saved', async () => {
+  const { OutsideFiles } = await import('../src/core/outsideFiles.js');
+  const { mkdtempSync, writeFileSync, readFileSync, realpathSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'brewhouse-outside-')));
+  const md = join(dir, 'Log book.md'), txt = join(dir, 'b.TXT'), other = join(dir, 'other.md'), js = join(dir, 'c.js');
+  for (const f of [md, txt, other, js]) writeFileSync(f, 'one');
+  const files = new OutsideFiles(dir);
+  assert.equal(files.handed(['--flag', '.', js, md, 'b.TXT', join(dir, 'missing.md')], dir), 2);
+  assert.deepEqual(files.take(), [md, txt]);
+  assert.deepEqual(files.take(), []);
+  const open = files.read(md);
+  assert.equal(open.text, 'one');
+  assert.ok(files.write(md, { ...open, text: 'two' }).stamp);
+  assert.equal(readFileSync(md, 'utf8'), 'two');
+  assert.deepEqual(files.write(md, { ...open, text: 'three' }), { conflict: true });
+  for (const p of [other, js]) {
+    assert.ok(files.read(p).error);
+    assert.ok(files.write(p, { text: 'no', stamp: 'x' }).error);
+    assert.equal(files.stamp(p), null);
+    assert.equal(readFileSync(p, 'utf8'), 'one');
+  }
+  assert.equal(new OutsideFiles(dir).read(txt).text, 'one', 'remembered after a restart');
+});
+
+test("publishing without release notes is refused before anything reaches GitHub", async () => {
+  const { Publisher, github } = await import("../src/core/publish.js");
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const folder = mkdtempSync(join(tmpdir(), "brewhouse-nonotes-"));
+  mkdirSync(join(folder, "release"));
+  writeFileSync(join(folder, "package.json"), JSON.stringify({ build: { publish: [{ provider: "github", owner: "someone", repo: "app" }] } }));
+  writeFileSync(join(folder, "release", ".progress.json"), JSON.stringify({ state: "done", stage: "check", version: "1.2.3", previous: "1.2.2", startedAt: Date.now() }));
+  const before = github.accounts;
+  let asked = false;
+  github.accounts = async () => { asked = true; return []; };
+  try {
+    for (const notes of ["", "  \n ", undefined]) {
+      const p = new Publisher();
+      await p.publish(folder, notes);
+      assert.equal(p.jobs.get(folder).state, "failed");
+      assert.match(p.jobs.get(folder).error, /no release notes/);
+    }
+    assert.equal(asked, false);
+  } finally { github.accounts = before; }
+});
+
+test('discord: the status says what is playing, and nothing when paused or during an ad', async () => {
+  const { activityFor, same } = await import('../src/core/discord.js');
+  const song = { playing: true, ad: false, title: 'Song', artist: 'Artist', time: 10, duration: 200, videoId: 'abc123', artUrl: 'https://i.ytimg.com/a.jpg' };
+  assert.deepEqual(activityFor(song, 100000), { type: 2, details: 'Song', state: 'Artist', assets: { large_image: 'https://i.ytimg.com/a.jpg' }, timestamps: { start: 90000, end: 290000 }, buttons: [{ label: 'Listen on YouTube Music', url: 'https://music.youtube.com/watch?v=abc123' }] });
+  for (const now of [null, { ...song, playing: false }, { ...song, ad: true }]) assert.equal(activityFor(now, 0), null);
+  assert.equal(activityFor({ ...song, title: 'x' }, 0).details.length, 2);
+  assert.equal(activityFor({ ...song, title: 'x'.repeat(300) }, 0).details.length, 128);
+  assert.ok(same(activityFor(song, 100000), activityFor(song, 101200)), 'clock wobble');
+  assert.ok(!same(activityFor(song, 100000), activityFor({ ...song, time: 90 }, 100000)), 'a seek');
+  assert.ok(!same(activityFor(song, 100000), null));
+});
+
+test('discord: off by default; on, it shows the song and clears it on pause; off again, it disconnects', async () => {
+  const { DiscordPresence } = await import('../src/core/discord.js');
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const net = (await import('node:net')).default;
+  const path = '\\\\.\\pipe\\brewhouse-discord-test-' + process.pid;
+  const got = [];
+  let connections = 0, closed = 0;
+  const reply = (socket, data) => { const body = Buffer.from(JSON.stringify(data)); const head = Buffer.alloc(8); head.writeInt32LE(1, 0); head.writeInt32LE(body.length, 4); socket.write(Buffer.concat([head, body])); };
+  const server = net.createServer((socket) => {
+    connections++;
+    socket.on('close', () => { closed++; });
+    let buffer = Buffer.alloc(0);
+    socket.on('data', (chunk) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      while (buffer.length >= 8 && buffer.length >= 8 + buffer.readInt32LE(4)) {
+        const op = buffer.readInt32LE(0), end = 8 + buffer.readInt32LE(4);
+        const message = JSON.parse(buffer.subarray(8, end).toString());
+        buffer = buffer.subarray(end);
+        if (op === 0) reply(socket, { evt: 'READY' }); else got.push(message.args.activity);
+      }
+    });
+  });
+  await new Promise((ok) => server.listen(path, ok));
+  const dir = mkdtempSync(join(tmpdir(), 'brewhouse-discord-'));
+  let now = { playing: true, title: 'First', artist: 'A', time: 1, duration: 100 };
+  const d = new DiscordPresence({ dir, read: async () => now, paths: () => [path], every: 1000000, gap: 0, retry: 0 });
+  const settle = () => new Promise((ok) => setTimeout(ok, 250));
+  try {
+    assert.equal(d.on, false);
+    await d.tick(); await settle();
+    assert.equal(connections, 0, 'nothing is contacted while it is off');
+    d.set(true);
+    await d.tick(); await settle();
+    assert.equal(got.at(-1).details, 'First');
+    now = { ...now, playing: false };
+    await d.tick(); await settle();
+    assert.equal(got.at(-1), null);
+    d.set(false); await settle();
+    assert.equal(closed, 1);
+    const again = new DiscordPresence({ dir, read: async () => null });
+    assert.equal(again.on, false);
+  } finally { d.stop(); server.close(); }
 });

@@ -56,8 +56,10 @@ function Devices({ s }) {
   const p = s.phone;
   const away = Boolean(api.remote);
   const [startup, setStartup] = useState(null); // whether Windows starts Brewhouse when you sign in
+  const [keep, setKeep] = useState(null); // whether closing the window leaves Brewhouse running by the clock
+  const [discord, setDiscord] = useState(null); // whether the playing song is shown on Discord
   const [copied, setCopied] = useState(false);
-  useEffect(() => { if (!away) api.getStartup().then(setStartup); }, []);
+  useEffect(() => { if (!away) { api.getStartup().then(setStartup); api.getKeepRunning().then(setKeep); api.getDiscord().then(setDiscord); } }, []);
   if (!p) return null;
   const copy = () => { api.copy(p.url); setCopied(true); setTimeout(() => setCopied(false), 1500); };
   const remove = async (d) => {
@@ -81,6 +83,21 @@ function Devices({ s }) {
               <span className="grow"><b>Start Brewhouse with Windows</b><small>So the laptop comes back by itself after a restart or an update. Tailscale needs to start too.</small></span>
               <input type="checkbox" className="toggle" checked={startup} onChange={(e) => api.setStartup(e.target.checked).then(setStartup)} />
             </label>
+          )}
+          {keep !== null && (
+            <label className="plugin">
+              <span className="grow"><b>Keep running when I close the window</b><small>Brewhouse stays by the clock, so music, your phone and your other computer keep working. Quit it from there.</small></span>
+              <input type="checkbox" className="toggle" checked={keep} onChange={(e) => api.setKeepRunning(e.target.checked).then(setKeep)} />
+            </label>
+          )}
+          {discord !== null && (
+            <>
+              <h3>Discord</h3>
+              <label className="plugin">
+                <span className="grow"><b>Show what I’m listening to</b><small>Your friends see the song on your Discord profile while it plays. Needs the Discord app open on this computer.</small></span>
+                <input type="checkbox" className="toggle" checked={discord} onChange={(e) => api.setDiscord(e.target.checked).then(setDiscord)} />
+              </label>
+            </>
           )}
           {p.listening && (
             <section className="profile-card pairing">

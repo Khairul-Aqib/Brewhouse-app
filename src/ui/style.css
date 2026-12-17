@@ -1432,3 +1432,18 @@ code a.fileref { padding: 0; background: none; } code:has(> a.fileref) { backgro
 .image-zoom button { min-width: 30px; height: 28px; padding: 0 7px; border: 0; border-radius: 7px; background: none; color: var(--ink); font: inherit; cursor: pointer; }
 .image-zoom button:hover { background: var(--hover); }
 .image-zoom button.fit[aria-pressed=true] { background: var(--card); }
+
+/* How far Brewhouse is zoomed, shown for a moment after you zoom. Over the browser and music it moves into the
+   title bar, as their pages are drawn on top of the window. */
+.zoom-box { position: fixed; top: 60px; right: 18px; z-index: 1000; display: flex; align-items: center; gap: 3px; padding: 5px; background: var(--side); border: 1px solid var(--line); border-radius: 11px; box-shadow: 0 8px 24px #0009; font-size: 13px; color: var(--ink); -webkit-app-region: no-drag; opacity: 0; visibility: hidden; transition: opacity 160ms var(--ease-out), visibility 160ms; }
+.zoom-box.on { opacity: 1; visibility: visible; }
+.window.browser-open .zoom-box, .window.music-open .zoom-box { top: 4px; right: auto; left: 50%; transform: translateX(-50%); }
+.zoom-box span { min-width: 48px; text-align: center; font-variant-numeric: tabular-nums; }
+.zoom-box button { min-width: 30px; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.zoom-box button:hover { background: var(--hover); }
+.zoom-box button.reset { background: var(--card); }
+.browser-bar form .zoomed { flex: none; height: 26px; padding: 0 10px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-size: 12px; cursor: pointer; }
+
+.tab .outside { margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: var(--hover, #3e2d25); color: var(--accent, #e3a56e); font-size: 11px; white-space: nowrap; }
+.outside-bar { display: flex; align-items: center; gap: 12px; padding: 6px 16px; font-size: 12px; color: var(--mute); border-bottom: 1px solid var(--line); }
+.outside-bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }

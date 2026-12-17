@@ -73,6 +73,7 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false,
+      "include": "assets/installer.nsh",
       "artifactName": "Brewhouse-Setup.${ext}"
     },
     "publish": [

@@ -1,7 +1,7 @@
 import { Themes, PRESETS, cleanTheme, themeCss, mapper } from '../core/themes.js';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { app, BrowserWindow, ipcMain, dialog, Menu, shell, clipboard, Notification, powerSaveBlocker, powerMonitor } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, Tray, shell, clipboard, Notification, powerSaveBlocker, powerMonitor } from 'electron';
 import { basename, join } from 'node:path';
 import { watch, statSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -27,6 +27,10 @@ import { buildHelper, jobLauncher, terminalLauncher } from '../core/launcher.js'
 import { openSignInWindow } from '../core/signIn.js';
 import { isWebLink } from '../core/links.js';
 import { fileAction } from '../core/fileLinks.js';
+import { zoomFactor } from '../core/zoom.js';
+import { TraySettings, hidesOnClose, trayItems } from '../core/tray.js';
+import { OutsideFiles } from '../core/outsideFiles.js';
+import { DiscordPresence } from '../core/discord.js';
 import { createEntry, entryInfo, moveBack, moveEntries, pasteEntries, placeIn, renameEntry } from '../core/fileActions.js';
 import { restoreFromBin } from '../core/recycleBin.js';
 import { clearClipboard, readClipboardFiles, writeClipboardFiles } from '../core/clipboardFiles.js';
@@ -37,6 +41,11 @@ let win = null;
 let companion = null; // working on another of your computers, from this one
 let workspace; // every open project; workspace.active is the one on screen
 let quitting = false;
+let exiting = false; // Exit or Quit was chosen, or Windows is shutting down: closing the window closes Brewhouse
+let tray = null;
+let traySettings = null;
+let discord = null;
+let outside = null; // text files Windows handed to Brewhouse from outside a project
 let restarting = false;
 let closing = false;
 let phone; // your own phone, over Tailscale
@@ -62,6 +71,49 @@ function cancelQuestions() {
 const shown = new Set(); // notifications still on screen, so that clicking one works
 // A Windows notification and a flashing taskbar button, unless you are already looking at that project.
 // Neither carries anything from the chat.
+// Brings Brewhouse back on screen, wherever it went: by the clock, minimized or behind other windows.
+function reveal() {
+  const shown = companion?.visible ?? win;
+  if (!shown || shown.isDestroyed()) return;
+  if (shown.isMinimized()) shown.restore();
+  shown.show();
+  shown.focus();
+}
+
+function quit() {
+  exiting = true;
+  companion?.showLocal(); // a question about closing is asked in this computer's own window
+  if (win && !win.isDestroyed()) win.close();
+}
+
+// True when a press of X was turned into hiding the window.
+function hideInstead(window) {
+  if (!tray || !hidesOnClose({ keep: traySettings.keep, quitting, restarting, updating, exiting })) return false;
+  window.hide();
+  if (!traySettings.told && Notification.isSupported()) {
+    traySettings.set({ told: true });
+    const note = new Notification({ title: 'Brewhouse is still running', body: 'It’s by the clock. Right-click the icon to quit, or turn this off in Profile → Devices.', icon: join(root, 'assets', 'icon.png') });
+    const forget = () => shown.delete(note);
+    note.on('click', () => { forget(); reveal(); });
+    note.on('close', forget);
+    shown.add(note);
+    note.show();
+  }
+  return true;
+}
+
+function syncTray() {
+  if (!traySettings.keep) { tray?.destroy(); tray = null; return; }
+  if (tray) return;
+  tray = new Tray(join(root, 'assets', 'icon.ico'));
+  tray.setToolTip('Brewhouse');
+  tray.on('click', reveal);
+  tray.on('right-click', async () => {
+    const now = music.view ? await music.read() : null;
+    tray?.popUpContextMenu(Menu.buildFromTemplate(trayItems(now, { open: reveal, toggle: () => music.act('toggle'), next: () => music.act('next'), quit })));
+  });
+}
+
 function alertUser({ kind, agent, project, folder, active, projectId, chatId }) {
   const who = { claude: 'Latte', codex: 'Mocha', agy: 'Matcha' }[agent] ?? 'Latte';
   const body = { needs: `${who} is waiting for you.`, done: `${who} has replied.`, failed: `${who}'s run did not finish.` }[kind];
@@ -80,6 +132,7 @@ function alertUser({ kind, agent, project, folder, active, projectId, chatId }) 
     if (win.isDestroyed()) return;
     companion?.showLocal(); // the reply is on this computer
     if (win.isMinimized()) win.restore();
+    win.show();
     win.focus();
     try { workspace.openFolder(folder); } catch (e) { workspace.active.error = e.message; workspace.changed(); }
   });
@@ -132,7 +185,14 @@ if (process.platform === 'win32') app.setAppUserModelId('Brewhouse.Desktop');
 // Only one copy of the app may run, so one lock manager owns all locks.
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => { const shown = companion?.visible ?? win; if (shown) { if (shown.isMinimized()) shown.restore(); shown.focus(); } });
+  app.on('second-instance', (_event, argv, cwd) => {
+    if (outside?.handed(argv.slice(1), cwd)) {
+      companion?.showLocal(); // the file is on this computer
+      if (win && !win.isDestroyed()) win.webContents.send('outside-open');
+    }
+    reveal();
+  });
+  app.on('before-quit', () => { exiting = true; });
   app.whenReady().then(start).catch((e) => { dialog.showErrorBox('Brewhouse could not start', e.message); app.exit(1); });
 }
 
@@ -162,7 +222,12 @@ function start() {
   // Their area stops one pixel short of the bar, so the bar's bottom line shows all the way across.
   const windowOptions = { width: 1240, height: 780, title: 'Brewhouse',
     titleBarStyle: 'hidden', titleBarOverlay: { color: '#17100e', symbolColor: '#f6e9d8', height: 47 }, icon: join(root, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'), backgroundColor: '#211815' };
-  companion = new Companion({ dir: dataDir, root, local: () => win, windowOptions, music, previews: hostPreviews, updates: {
+  traySettings = new TraySettings(dataDir);
+  syncTray();
+  outside = new OutsideFiles(dataDir);
+  discord = new DiscordPresence({ dir: dataDir, read: () => music.listening() });
+  const startedWithFile = outside.handed(process.argv.slice(1), process.cwd()) > 0;
+  companion = new Companion({ dir: dataDir, root, hideInstead, local: () => win, windowOptions, music, previews: hostPreviews, updates: {
     status: () => updates?.status() ?? null,
     check: () => { updates?.check(); },
     // This computer's own window comes back first, as any question about closing is asked there.
@@ -180,6 +245,7 @@ function start() {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.on('close', (e) => {
     if (quitting) return;
+    if (hideInstead(win)) return e.preventDefault();
     const roots = shells.roots();
     if (!workspace.running && !roots.length) return;
     e.preventDefault();
@@ -197,8 +263,9 @@ function start() {
         servers.length ? `${servers.length === 1 ? 'This server is' : 'These servers are'} running in your terminals:\n${servers.slice(0, 6).map(where).join('\n')}${servers.length > 6 ? `\nand ${servers.length - 6} more` : ''}\n\nClosing Brewhouse stops ${servers.length === 1 ? 'it' : 'them'}.` : '',
         ai ? 'An AI run is active. Closing stops it too.' : '',
       ].filter(Boolean).join('\n\n');
+      reveal(); // the question is asked in the window, which may be by the clock
       return ask({ message: servers.length ? 'A local server is running.' : 'An AI run is active.', detail: servers.length ? detail : 'Stop it and close Brewhouse?', buttons: ['Keep open', ai ? 'Stop and close' : 'Close anyway'] }).then(({ response }) => {
-        if (response !== 1) { closing = restarting = updating = false; return; }
+        if (response !== 1) { closing = restarting = updating = exiting = false; return; }
         if (!ai) { quitting = true; win.close(); return; }
         workspace.stop();
         const started = Date.now();
@@ -209,16 +276,16 @@ function start() {
           win.close();
         }, 200);
       });
-    }).catch(() => { closing = restarting = updating = false; });
+    }).catch(() => { closing = restarting = updating = exiting = false; });
   });
   // A window that reloads or stops working cannot answer, so its questions count as cancelled.
   win.webContents.on('did-start-loading', cancelQuestions);
   win.webContents.on('render-process-gone', () => { cancelQuestions(); quitting = true; });
   win.on('focus', () => win.flashFrame(false));
+  win.on('query-session-end', () => { exiting = true; }); // Windows is shutting down or signing you out
   win.maximize(); // fills the screen; the title bar and taskbar stay
-  if (process.argv.includes('--startup')) win.minimize(); // started by Windows: out of the way, not closed
   win.loadURL(PAGE);
-  if (!process.argv.includes('--startup')) win.webContents.once('did-finish-load', () => companion.resume());
+  if (!process.argv.includes('--startup') && !startedWithFile) win.webContents.once('did-finish-load', () => companion.resume());
   if (process.argv.includes('--shell-dev')) reloadOnChange();
 }
 
@@ -404,6 +471,13 @@ function registerIpc() {
   };
   fromPage('files-list', inProject((p, path) => listFolder(p.folder, String(path))));
   fromPage('files-read', inProject((p, path) => readProjectFile(p.folder, String(path))));
+  fromPage('discord', () => discord.on);
+  fromPage('set-discord', (on) => discord.set(on));
+  fromPage('outside-take', () => outside.take());
+  fromPage('outside-read', (path) => outside.read(String(path)));
+  fromPage('outside-stamp', (path) => outside.stamp(String(path)));
+  fromPage('outside-write', (path, file) => outside.write(String(path), file));
+  fromPage('outside-reveal', (path) => { shell.showItemInFolder(outside.check(String(path))); });
   fromPage('files-write', inProject((p, path, file) => writeProjectFile(p.folder, String(path), file ?? {})));
   // Themes. The stylesheet is recoloured here, and the window shows the result in place of style.css.
   const themes = new Themes(app.getPath('userData'));
@@ -483,6 +557,16 @@ function registerIpc() {
     if (address != null && !to) return { error: 'That is not a web address. Try localhost:5173 or https://example.com.' };
     return { info: previews.show(typeof tab === 'string' && /^[\w-]{1,80}$/.test(tab) ? tab : p.id, to, box) };
   }));
+  fromPage('quit', () => quit());
+  fromPage('keep-running', () => traySettings.keep);
+  fromPage('set-keep-running', (on) => { traySettings.set({ keep: on === true }); syncTray(); return traySettings.keep; });
+  fromPage('window-zoom', (value) => {
+    if (!win || win.isDestroyed()) return;
+    const factor = zoomFactor(value);
+    win.webContents.setZoomFactor(factor);
+    // Windows draws its three buttons itself, at a set height, so they follow the title bar.
+    win.setTitleBarOverlay({ height: Math.round(48 * factor) - 1 });
+  });
   fromPage('preview-bounds', (box) => previews.setBounds(box));
   fromPage('preview-hide', () => previews.hide());
   fromPage('preview-nav', (action) => previews.nav(String(action)));
@@ -663,5 +747,5 @@ app.on('window-all-closed', () => app.quit());
 app.on('will-quit', () => { shells.closeAll(); previews.closeAll(); hostPreviews.closeAll(); music.close(); pages.closeAll(); });
 app.on('will-quit', () => { if (updating) updates.install(); });
 // Restart is an ordinary close, with its question about a running AI, followed by a new start.
-// Without --startup, or a restart after Windows started Brewhouse would open minimized.
-app.on('will-quit', () => { if (restarting) app.relaunch({ args: process.argv.slice(1).filter((arg) => arg !== '--startup') }); });
+// Without --startup, which is only for when Windows starts Brewhouse.
+app.on('will-quit', () => { if (restarting) app.relaunch({ args: process.argv.slice(1).filter((arg) => arg !== '--startup' && !/\.(md|txt)$/i.test(arg)) }); });

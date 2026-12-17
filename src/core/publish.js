@@ -77,6 +77,7 @@ export class Publisher {
   }
 
   async run(folder, to, job, notes) {
+    if (!notes.trim()) throw new Error('There are no release notes. Wait for them to be written, or press Edit and write some.');
     const dir = join(folder, 'release');
     const tag = `v${job.version}`;
     job.files = FILES.map((name) => {

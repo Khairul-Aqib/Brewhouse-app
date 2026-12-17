@@ -15,6 +15,7 @@ import { Computers } from './computers.jsx';
 import { here } from './here.js';
 import { Browser } from './preview.jsx';
 import { setPageOpener } from './openPage.js';
+import { useZoom, ZoomBox } from './zoom.jsx';
 import { MusicPage, Pill, useMusic } from './music.jsx';
 import { Editor } from './editor.jsx';
 import { CheckIn } from './checkin.jsx';
@@ -85,6 +86,7 @@ function App() {
   const [modelsOpen, setModelsOpen] = useState(false);
   const [effortsOpen, setEffortsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const zooming = useZoom();
   const [noteAsked, setNoteAsked] = useState(false); // the "last time" note, opened from the menu
   const [noteUsed, setNoteUsed] = useState(null); // its next step was put in the box
   const [found, setFound] = useState(null); // the message a search asked for: { chatId, index }
@@ -237,6 +239,22 @@ function App() {
     files: fileNames.chat === s?.chatId ? fileNames.files : [], folder: s?.folder,
     open: (path, line) => { setGoto({ chat: s?.chatId, path, line, n: Date.now() }); setFilesOpen(true); },
   }), [fileNames, s?.chatId, s?.folder]);
+  // A file double-clicked in File Explorer opens in the editor of the open project, or waits until one is open.
+  const [handed, setHanded] = useState([]);
+  useEffect(() => {
+    const api = window.relaydesk;
+    if (api.remote || !api.takeOutside) return undefined;
+    const take = () => api.takeOutside().then((paths) => { if (paths.length) setHanded((h) => [...h, ...paths]); });
+    take();
+    return api.onOutside(take);
+  }, []);
+  useEffect(() => {
+    if (!handed.length || goto || !s?.folder || !s?.chatId) return;
+    setProfileOpen(false); setBoardOpen(false);
+    setGoto({ chat: s.chatId, path: handed[0], n: Date.now() });
+    setFilesOpen(true);
+    setHanded(handed.slice(1));
+  }, [handed, goto, s?.folder, s?.chatId]);
   // Anything else that opens belongs to the chat side, so the editor steps aside for it.
   const elsewhere = [accountsOpen, profileOpen, notesOpen, changesOpen, replayOpen, boardOpen, searchOpen, modelsOpen, effortsOpen, noteAsked];
   useEffect(() => { if (elsewhere.some(Boolean)) setFilesOpen(false); }, elsewhere);
@@ -321,7 +339,7 @@ function App() {
     { label: 'New chat', key: 'Ctrl+N', disabled: !inChat || busy, run: api.newChat },
     null,
     { label: 'Restart Brewhouse', key: 'Ctrl+Shift+R', run: api.restart },
-    { label: 'Exit', run: () => window.close() },
+    { label: 'Exit', run: () => (window.relaydesk.remote || !window.relaydesk.quit ? window.close() : window.relaydesk.quit()) },
   ] };
   const shortcutsItem = { label: 'Keyboard shortcuts', key: 'Ctrl+/', run: () => { setBoardOpen(false); setProfileTab('Shortcuts'); setShortcutsAsked((n) => n + 1); setProfileOpen(true); } };
   const profilePages = (
@@ -349,7 +367,7 @@ function App() {
   // The project page has no chat, so it shows your normal Claude sign-in.
   if (!inChat) {
     const mine = s.accounts?.claude?.find((a) => a.id === 'default');
-    const viewMenu = { name: 'View', items: [{ label: 'Your profile', checked: profileOpen, run: () => setProfileOpen((open) => !open) }, shortcutsItem, ...inBrowser] };
+    const viewMenu = { name: 'View', items: [{ label: 'Your profile', checked: profileOpen, run: () => setProfileOpen((open) => !open) }, shortcutsItem, ...zooming.items, ...inBrowser] };
     return (
       <div className="window">
         <MenuBar menus={[fileMenu, viewMenu]} right={<>{here && <Pill now={nowPlaying} />}{laptop}<Computers /></>} />
@@ -363,6 +381,7 @@ function App() {
           </div>
         )}
         {profilePages}
+        <ZoomBox {...zooming} />
       </div>
     );
   }
@@ -426,6 +445,7 @@ function App() {
       { label: 'Replay edits…', key: 'Ctrl+E', disabled: !s.edits, run: () => setReplayOpen(true) },
       { label: 'Latte’s terminal', checked: terminalOpen && s.terminal, disabled: !s.terminal, run: () => setTerminalOpen((open) => !open) },
       shortcutsItem,
+      ...zooming.items,
       ...inBrowser,
     ] },
   ];
@@ -573,6 +593,7 @@ function App() {
       toEditor={() => setFilesOpen(true)} toTerminal={() => { setFilesOpen(true); setTermOpen(true); }} />}
     {musicOpen && here && <MusicPage now={nowPlaying} />}
     </div>
+    <ZoomBox {...zooming} />
     </div>
   );
 }

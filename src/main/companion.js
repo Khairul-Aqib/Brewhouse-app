@@ -11,8 +11,8 @@ import { previewAddress } from '../core/preview.js';
 const PARTITION = 'persist:brewhouse-companion';
 
 export class Companion {
-  constructor({ dir, root, local, windowOptions, music, previews, updates }) {
-    Object.assign(this, { root, local, windowOptions, music, previews });
+  constructor({ dir, root, hideInstead, local, windowOptions, music, previews, updates }) {
+    Object.assign(this, { root, hideInstead, local, windowOptions, music, previews });
     this.paired = new Paired(dir);
     this.found = [];
     this.looked = 0;
@@ -144,6 +144,7 @@ export class Companion {
     win.on('close', (e) => {
       if (this.win !== win) return;
       e.preventDefault();
+      if (this.hideInstead?.(win)) return; // by the clock, still connected
       this.showLocal();
       this.local().close();
     });

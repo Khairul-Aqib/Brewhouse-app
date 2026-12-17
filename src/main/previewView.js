@@ -3,6 +3,7 @@
 import { WebContentsView, session } from 'electron';
 import { isWebLink } from '../core/links.js';
 import { previewBounds, previewKey } from '../core/preview.js';
+import { zoomKey, zoomed } from '../core/zoom.js';
 
 const PARTITION = 'persist:brewhouse-preview'; // its own cookies and storage, apart from the window's
 const escape = (text) => String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -42,6 +43,7 @@ export class PreviewViews {
     return {
       url: entry.failedAddress ?? c.getURL(), title: entry.failedAddress ? '' : c.getTitle(), loading: c.isLoading(),
       back: c.navigationHistory.canGoBack(), forward: c.navigationHistory.canGoForward(),
+      zoom: Math.round(c.getZoomFactor() * 100),
     };
   }
 
@@ -66,6 +68,8 @@ export class PreviewViews {
     c.on('will-redirect', only);
     // A page that has the keyboard would swallow the browser part's keys, so they are taken before it sees them.
     c.on('before-input-event', (event, input) => {
+      const zoom = zoomKey(input);
+      if (zoom) { event.preventDefault(); return this.zoom(entry, chatId, zoom); }
       const name = previewKey(input);
       if (!name) return;
       event.preventDefault();
@@ -73,8 +77,18 @@ export class PreviewViews {
       this.window()?.webContents.focus(); // the address bar and the window's own keys are in the window, not the page
       this.keys(chatId, name);
     });
+    c.on('zoom-changed', (_event, direction) => this.zoom(entry, chatId, direction)); // Ctrl+wheel over the page
+    entry.key = chatId;
     this.views.set(chatId, entry);
     return entry;
+  }
+
+  // A page's own zoom. Brewhouse's stays as it is.
+  zoom(entry, key, action) {
+    const c = entry.view.webContents;
+    if (c.isDestroyed()) return;
+    c.setZoomFactor(action === 'reset' ? 1 : zoomed(c.getZoomFactor(), action));
+    this.send(key, this.info(entry));
   }
 
   // Draws this project's page in the box (the window's own measurements). With an address, opens it unless it is already open.
@@ -124,6 +138,7 @@ export class PreviewViews {
     if (action === 'back') c.navigationHistory.goBack();
     else if (action === 'forward') c.navigationHistory.goForward();
     else if (action === 'stop') c.stop();
+    else if (action === 'zoom-reset') this.zoom(entry, entry.key, 'reset');
     else if (action === 'reload') { if (entry.failedAddress) c.loadURL(entry.failedAddress).catch(() => {}); else c.reload(); }
   }
 

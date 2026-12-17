@@ -16,6 +16,12 @@ export function isArt(address) {
   } catch { return false; }
 }
 
+// Time, length and seeking are asked of YouTube's player, not the <video>: it can join the next song onto the same
+// stream, and then the video's clock counts every song so far. An ad is the other way round, so it keeps the video's.
+const SONG_PLAYER = `((p) => p && p.seekTo && p.getCurrentTime && p.getDuration && p.getDuration() > 0 && !document.querySelector('.ad-showing') ? p : null)(document.querySelector('#movie_player'))`;
+/** @param {number} seconds */
+const seekTo = (seconds) => `(() => { const p = ${SONG_PLAYER}, v = document.querySelector('video'); if (p) p.seekTo(${seconds}, true); else if (v) v.currentTime = ${seconds}; })();`;
+
 // Run in the page. The song comes from the media session, which is what Windows' own media controls read.
 export const READ = `(() => {
   const video = document.querySelector('video');
@@ -24,9 +30,10 @@ export const READ = `(() => {
   const art = song.artwork && song.artwork.length ? song.artwork[song.artwork.length - 1].src : '';
   const player = document.querySelector('#movie_player');
   const data = player && player.getVideoData ? player.getVideoData() : null;
+  const clock = ${SONG_PLAYER};
   const queue = document.querySelector('ytmusic-player-queue')?.queue?.store?.store?.getState().queue;
   const rated = document.querySelector('ytmusic-player-bar ytmusic-like-button-renderer');
-  return { videoId: data ? data.video_id : '', album: song.album, rating: rated ? rated.getAttribute('like-status') : '', shuffle: !!queue?.shuffleEnabled, repeat: queue ? String(queue.repeatMode) : '', title: song.title, artist: song.artist, art, ad: !!document.querySelector('.ad-showing'), playing: !video.paused, time: video.currentTime, duration: video.duration, volume: video.volume, muted: player && player.isMuted ? player.isMuted() : video.muted };
+  return { videoId: data ? data.video_id : '', album: song.album, rating: rated ? rated.getAttribute('like-status') : '', shuffle: !!queue?.shuffleEnabled, repeat: queue ? String(queue.repeatMode) : '', title: song.title, artist: song.artist, art, ad: !!document.querySelector('.ad-showing'), playing: !video.paused, time: clock ? clock.getCurrentTime() : video.currentTime, duration: clock ? clock.getDuration() : video.duration, volume: video.volume, muted: player && player.isMuted ? player.isMuted() : video.muted };
 })()`;
 
 /**
@@ -92,7 +99,7 @@ export function pageScript(op, args = {}) {
       if (!Number.isInteger(index) || index < 0 || index >= 5000) return null;
       return index > 0
         ? `(async () => { const s = ${STORE}, pause = (ms) => new Promise((done) => setTimeout(done, ms)); for (let go = 0; go < 3; go++) { s.dispatch({ type: 'SET_INDEX', payload: ${index - 1} }); await pause(300); document.querySelector('ytmusic-player-bar .next-button').click(); for (let i = 0; i < 10; i++) { if (s.getState().queue.selectedItemIndex === ${index}) return true; await pause(200); } } return false; })()`
-        : `(() => { ${STORE}.dispatch({ type: 'SET_INDEX', payload: 1 }); const v = document.querySelector('video'); if (v) v.currentTime = 0; document.querySelector('ytmusic-player-bar .previous-button').click(); return true; })()`;
+        : `(() => { ${STORE}.dispatch({ type: 'SET_INDEX', payload: 1 }); ${seekTo(0)} document.querySelector('ytmusic-player-bar .previous-button').click(); return true; })()`;
     }
     case 'enqueue': {
       if (!isId(videoId)) return null;
@@ -129,7 +136,7 @@ const BUTTONS = {
 export function actionScript(action, value) {
   if (typeof action === 'string' && Object.hasOwn(BUTTONS, action)) return BUTTONS[/** @type {keyof typeof BUTTONS} */ (action)];
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
-  if (action === 'seek') return `(() => { const v = document.querySelector('video'); if (v) v.currentTime = ${value}; })()`;
+  if (action === 'seek') return seekTo(value);
   if (action === 'volume' && value <= 1) return `(() => { const p = document.querySelector('#movie_player'); if (p && p.setVolume) { p.unMute?.(); p.setVolume(${Math.round(value * 100)}); } const v = document.querySelector('video'); if (v) v.volume = ${value}; })()`;
   return null;
 }

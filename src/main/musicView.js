@@ -189,6 +189,12 @@ export class MusicPlayer {
     return { ...now, art: this.art.data };
   }
 
+  // What is playing, with the cover's own address: Discord fetches the picture itself.
+  async listening() {
+    const now = await this.read();
+    return now && { ...now, artUrl: isArt(this.art.from) ? this.art.from : '' };
+  }
+
   async fetchArt(address) {
     const data = await this.picture(address);
     if (this.art.from === address) this.art.data = data;

@@ -44,8 +44,8 @@ const KEYS = [
   [
     ['Panels', [['Chat list', 'Ctrl S'], ['Usage and agents', 'Ctrl B'], ['Browser', 'Ctrl Shift Q'], ['Music', 'Ctrl M']]],
     ['Browser', [['New tab', 'Ctrl T'], ['Close tab', 'Ctrl W'], ['Address', 'Ctrl L'], ['Reload', 'Ctrl R'], ['Back', 'Alt Left'], ['Forward', 'Alt Right']]],
-    ['Code', [['Files and editor', 'Ctrl Shift E'], ['Search in files', 'Ctrl Shift F'], ['Terminal', 'Ctrl `'], ['Changes', 'Ctrl D'], ['Replay edits', 'Ctrl E']]],
-    ['App', [['Keyboard shortcuts', 'Ctrl /'], ['Restart Brewhouse', 'Ctrl Shift R']]],
+    ['Code', [['Files and editor', 'Ctrl Shift E'], ['Search in files', 'Ctrl Shift F'], ['Terminal', 'Ctrl `'], ['Changes', 'Ctrl D'], ['Replay edits', 'Ctrl E'], ['Find in a file', 'Ctrl F'], ['Replace in a file', 'Ctrl H']]],
+    ['App', [['Keyboard shortcuts', 'Ctrl /'], ['Zoom in', 'Ctrl +'], ['Zoom out', 'Ctrl −'], ['Reset zoom', 'Ctrl 0'], ['Restart Brewhouse', 'Ctrl Shift R']]],
   ],
 ];
 

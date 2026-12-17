@@ -97,7 +97,7 @@ function Publishing({ build, chatId }) {
       <div className="release-note">Brewhouse-Setup.exe{build.size ? ` · ${mb(build.size)} MB` : ''}, plus 2 update files</div>
       {(problem || p.state === 'failed') && <pre className="release-error" role="alert">{problem || p.error}</pre>}
       <div className="release-acts">
-        <button type="button" className="go" disabled={asked} onClick={publish}>{p.state === 'failed' ? 'Try again' : `Publish ${build.version}`}</button>
+        <button type="button" className="go" disabled={asked || !text.trim()} onClick={publish}>{!text.trim() && notes === null ? 'Writing notes…' : p.state === 'failed' ? 'Try again' : `Publish ${build.version}`}</button>
         <button type="button" onClick={() => api.releaseOpen(chatId, 'folder')}>Open folder</button>
         {p.state === 'failed' && <button type="button" onClick={() => api.releaseOpen(chatId, 'page')}>GitHub release page</button>}
         <span>v{build.version}</span>

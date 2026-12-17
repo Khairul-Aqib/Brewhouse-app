@@ -26,6 +26,9 @@ import { FileTree } from './fileTree.jsx';
 const api = window.relaydesk;
 const isHtml = (path) => !api.remote && /\.html?$/i.test(path ?? '');
 const STORE = 'editor';
+// A file from outside the project is named by its full path; a project file by its path inside the project.
+const isOutside = (path) => /^[A-Za-z]:\\/.test(path ?? '');
+const nameOf = (path) => path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
 const lastTerm = new Map(); // folder -> the terminal tab you were on
 
 function language(path) {
@@ -43,7 +46,7 @@ function undoOnly(type, action) {
 }
 
 // A short label and colour for the kind of file, shown on its tab.
-const kindOf = (path) => { const name = path.slice(path.lastIndexOf('/') + 1); const dot = name.lastIndexOf('.'); return dot > 0 ? name.slice(dot + 1, dot + 4).toUpperCase() : '¶'; };
+const kindOf = (path) => { const name = nameOf(path); const dot = name.lastIndexOf('.'); return dot > 0 ? name.slice(dot + 1, dot + 4).toUpperCase() : '¶'; };
 const KINDS = { JS: '#e5c07b', MJS: '#e5c07b', CJS: '#e5c07b', JSX: '#61afef', TS: '#61afef', TSX: '#61afef', CSS: '#c678dd', HTM: '#e2a56c', JSO: '#98c379', MD: '#9db4c8', PY: '#56b6c2' };
 const kindColour = (path) => KINDS[kindOf(path)] ?? 'var(--mute)';
 
@@ -106,6 +109,7 @@ export function Editor({ s, shown, close, name, term, setTerm, goto, gone, findA
   const [menu, setMenu] = useState(null); // a tab's right-click menu: { x, y, path }
   const now = useRef({});
   now.current = { tabs, active, docs, stale };
+  const stampFor = (path) => (isOutside(path) ? api.outsideStamp(path) : api.fileStamp(s.chatId, path));
   const doc = active ? docs[active] : null;
   const dirty = (path) => Boolean(docs[path]) && docs[path].text !== docs[path].saved;
   const picture = isImage(active) && !dirty(active); // an SVG with text still unsaved from before stays as code
@@ -126,7 +130,7 @@ export function Editor({ s, shown, close, name, term, setTerm, goto, gone, findA
     // Asked for twice at once, a file would be drawn twice and lose the place you were sent to.
     if (loading.current.has(path)) return undefined;
     loading.current.add(path);
-    const r = await api.readFile(s.chatId, path).finally(() => loading.current.delete(path));
+    const r = await (isOutside(path) ? api.readOutside(path) : api.readFile(s.chatId, path)).finally(() => loading.current.delete(path));
     if (r.error) return setErrors((e) => ({ ...e, [path]: r.error }));
     setErrors(({ [path]: _, ...e }) => e);
     setStale(({ [path]: _, ...rest }) => rest);
@@ -163,8 +167,9 @@ export function Editor({ s, shown, close, name, term, setTerm, goto, gone, findA
   const save = async (anyway, path = now.current.active) => {
     const d = now.current.docs[path];
     if (!d || (d.text === d.saved && !anyway)) return true;
-    const stamp = anyway ? await api.fileStamp(s.chatId, path) : d.stamp;
-    const r = await api.writeFile(s.chatId, path, { text: d.text, stamp, crlf: d.crlf, bom: d.bom });
+    const stamp = anyway ? await stampFor(path) : d.stamp;
+    const file = { text: d.text, stamp, crlf: d.crlf, bom: d.bom };
+    const r = await (isOutside(path) ? api.writeOutside(path, file) : api.writeFile(s.chatId, path, file));
     if (r.error) { setNote(r.error); return false; }
     if (r.conflict) { setStale((x) => ({ ...x, [path]: true })); return false; }
     setStale(({ [path]: _, ...x }) => x);
@@ -187,7 +192,7 @@ export function Editor({ s, shown, close, name, term, setTerm, goto, gone, findA
       const { active: path, docs: all } = now.current;
       const d = all[path];
       if (!d || (isImage(path) && d.text === d.saved)) return;
-      const stamp = await api.fileStamp(s.chatId, path);
+      const stamp = await stampFor(path);
       if (stamp === d.stamp) return;
       if (d.text !== d.saved || stamp === null) setStale((x) => (x[path] ? x : { ...x, [path]: true }));
       else if (now.current.docs[path]?.text === d.text) { await load(path); setTick((t) => t + 1); }
@@ -207,7 +212,7 @@ export function Editor({ s, shown, close, name, term, setTerm, goto, gone, findA
   useEffect(() => { if (shown) setTick((t) => t + 1); }, [shown, Boolean(s.running)]);
 
   useEffect(() => {
-    if (!compare || !active) return;
+    if (!compare || !active || isOutside(active)) return;
     let gone = false;
     api.committedFile(s.chatId, active).then((r) => {
       if (gone) return;
@@ -224,7 +229,7 @@ export function Editor({ s, shown, close, name, term, setTerm, goto, gone, findA
       if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key === 'Tab') {
         e.preventDefault();
         e.stopPropagation();
-        if (doc && s.trusted) { setNote(''); setCompare(!compare); }
+        if (doc && s.trusted && !isOutside(active)) { setNote(''); setCompare(!compare); }
         return;
       }
       // Ctrl+1 to 6 go to that terminal, opening it first if it does not exist yet. Ctrl+` hides the terminals.
@@ -315,7 +320,7 @@ export function Editor({ s, shown, close, name, term, setTerm, goto, gone, findA
               const git = marks.files.get(path);
               return (
                 <span key={path} onContextMenu={isHtml(path) ? (e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, path }); } : undefined} data-git={git?.mark} className={`tab${path === active ? ' on' : ''}${dirty(path) ? ' unsaved' : ''}`}>
-                  <button title={git ? `${path}\n${git.note}` : path} onClick={() => { setActive(path); setNote(''); }}><i className="kind" aria-hidden="true" style={{ color: kindColour(path) }}>{kindOf(path)}</i><span className="name">{path.slice(path.lastIndexOf('/') + 1)}</span>{git && <em>{git.mark}</em>}</button>
+                  <button title={git ? `${path}\n${git.note}` : path} onClick={() => { setActive(path); setNote(''); }}><i className="kind" aria-hidden="true" style={{ color: kindColour(path) }}>{kindOf(path)}</i><span className="name">{nameOf(path)}</span>{isOutside(path) && <span className="outside">Outside project</span>}{git && <em>{git.mark}</em>}</button>
                   <button className="shut" title={dirty(path) ? 'Not saved. Close' : 'Close'} aria-label={`Close ${path}`} onClick={() => shut(path)}><span className="x">✕</span><span className="mark">●</span></button>
                 </span>
               );
@@ -327,9 +332,12 @@ export function Editor({ s, shown, close, name, term, setTerm, goto, gone, findA
             </button>
           )}
           <button className="term-icon" aria-pressed={term} aria-label="Terminal" title="Terminal (Ctrl+1 to 6 open one, Ctrl+` hides)" onClick={() => setTerm(!term)}>&gt;_</button>
-          {!picture && <><button aria-pressed={compare} disabled={!doc || !s.trusted} title={s.trusted ? 'Show what changed since the last commit (Ctrl+Tab)' : 'Trust this folder first'} onClick={() => { setNote(''); setCompare(!compare); }}>{compare ? 'Hide changes' : 'Show changes'}</button>
+          {!picture && <>{!isOutside(active) && <button aria-pressed={compare} disabled={!doc || !s.trusted} title={s.trusted ? 'Show what changed since the last commit (Ctrl+Tab)' : 'Trust this folder first'} onClick={() => { setNote(''); setCompare(!compare); }}>{compare ? 'Hide changes' : 'Show changes'}</button>}
           <button className="primary" disabled={!active || !dirty(active)} title="Save (Ctrl+S)" onClick={() => save()}>Save</button></>}
         </div>
+        {isOutside(active) && (
+          <div className="outside-bar"><span>{active}</span><button onClick={() => api.revealOutside(active).catch(() => setNote('That file is no longer there.'))}>Show in File Explorer</button></div>
+        )}
         {stale[active] && (
           <div className="banner bad">
             <span>This file changed on disk while you were editing it.</span>

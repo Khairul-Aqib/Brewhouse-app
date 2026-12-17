@@ -2,11 +2,33 @@
 
 A cozy Windows desktop app for chatting and coding with Claude Code, Codex and Gemini in one place.
 
-- **Latte** (Claude), **Mocha** (Codex) and **Matcha** (Gemini) share one chat. Tag them with `@Mocha`, or ask several at once with `@Mocha @Latte discuss this`.
-- Projects with their own chats and task board
-- Built-in editor, terminal and browser
-- Use it from your Android phone or another computer over Tailscale
-- YouTube Music player, custom themes, auto-updates
+<!-- Screenshot: save it as docs/screenshot.png, then replace this comment with ![Brewhouse](docs/screenshot.png) -->
+
+### Chat
+
+- **Latte** (Claude), **Mocha** (Codex) and **Matcha** (Gemini) share one chat. Tag them with `@Mocha`, or ask several at once with `@Mocha @Latte discuss this`
+- Each project has its own chats and a task board that the AIs keep up to date
+- Switch accounts, models and effort, and see how much of each usage limit is left
+- Save messages you type often and reuse them with `/`
+
+### Code
+
+- Editor with find and replace, search across files, and an image viewer
+- See what the AIs changed, compared with your last commit
+- Up to six terminals per project
+- Browser with tabs, for your dev server, a website or an HTML file from your project
+
+### Anywhere
+
+- Chat from your Android phone, and get told when an AI replies or needs you
+- Use your laptop's Brewhouse from your other computer
+- Both connect over [Tailscale](https://tailscale.com)
+
+### Extras
+
+- YouTube Music player, which you can also control from your phone
+- Custom themes, and zoom with `Ctrl +` and `Ctrl -`
+- Updates itself
 
 Brewhouse runs the official `claude`, `codex` and `agy` apps with their own sign-ins. It is not affiliated with Anthropic, OpenAI or Google.
 

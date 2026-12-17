@@ -205,6 +205,7 @@ export function Browser({ s, shown, goto, close, chatsOpen, toChat, toEditor, to
             onChange={(e) => { typing.current = true; setTyped(e.target.value); }}
             onFocus={(e) => { setFocused(true); const el = e.target; requestAnimationFrame(() => el.select()); }}
             onBlur={() => { setFocused(false); typing.current = false; setTyped(info?.url || tab.url); }} />
+          {open && info?.zoom && info.zoom !== 100 ? <button type="button" className="zoomed" title="Reset this page’s zoom" onClick={() => api.navPreview('zoom-reset')}>{info.zoom}% ✕</button> : null}
           <button type="button" className="out" disabled={!open} title="Open in your browser" aria-label="Open in your browser" onClick={() => api.outsidePreview()}>↗</button>
         </form>
         {s.approval ? <button className="needs" onClick={toChat}>An AI needs your answer</button> : s.running ? <span className="muted">An AI is working…</span> : null}

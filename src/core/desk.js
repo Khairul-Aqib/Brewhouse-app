@@ -21,7 +21,7 @@ export const REMOTE = new Set([
 // These need the PC itself: its clipboard, its file windows, its sign-in windows, or the phone settings.
 // The browser's own script handles the ones it can, such as copying and opening a web page.
 export const LOCAL = new Set([
-  'copy', 'open-page', 'open-folder', 'choose-folder', 'choose-project-picture', 'remove-project', 'companion-list', 'companion-pair', 'companion-switch', 'open-path', 'add-account', 'sign-in',
+  'copy', 'open-page', 'window-zoom', 'discord', 'set-discord', 'outside-take', 'outside-read', 'outside-stamp', 'outside-write', 'outside-reveal', 'quit', 'keep-running', 'set-keep-running', 'open-folder', 'choose-folder', 'choose-project-picture', 'remove-project', 'companion-list', 'companion-pair', 'companion-switch', 'open-path', 'add-account', 'sign-in',
   'theme', 'update-ready', 'update-restart', 'update-check', 'update-notes', 'release-open', 'release-publish', 'release-cancel', 'preview-file', 'music-show', 'music-bounds', 'music-hide', 'music-act', 'music-call', 'preview-still', 'preview-clear', 'preview-show', 'preview-bounds', 'preview-hide', 'preview-nav', 'preview-outside', 'preview-servers',
   'phone-on', 'phone-code', 'phone-remove', 'startup', 'set-startup', 'gh-login', 'gh-logout',
   'entry-reveal', 'entry-open-with', 'entry-copy', 'entry-paste', 'entry-rename', 'entry-delete', 'entry-info',
