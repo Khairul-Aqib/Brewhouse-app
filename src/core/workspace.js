@@ -90,11 +90,11 @@ export class Workspace {
 
   // What follows is all a paired phone can do. Ids only: no folder path is sent to it, and it cannot
   // trust a folder, turn on Auto or unlock anything.
-  phoneChats() { return listChats(this.active.chatDir).filter((c) => !c.empty && !c.archived); }
+  phoneChats() { return listChats(this.active.chatDir).filter((c) => !c.empty && !c.archived && !this.active.hidden.has(c.projectId)); }
   heldChat(chatId) { return this.all().find((c) => c.project?.id === chatId); }
 
   // Every project, also one nothing was sent in yet. One whose folder is gone is left out.
-  phoneFolders() { return listChats(this.active.chatDir).filter((c) => !c.missing); }
+  phoneFolders() { return listChats(this.active.chatDir).filter((c) => !c.missing && !this.active.hidden.has(c.projectId)); }
   // The picture you gave a project, as its file.
   // A picture attached to a chat, for a browser showing the whole window. The name is checked here, and what is
   // found is only sent if it really is a picture.
@@ -428,8 +428,25 @@ export class Workspace {
 
   // The project you used last, for when Brewhouse starts.
   openRecent() {
-    const entry = this.active.chats.find((c) => !c.missing && !c.empty && !c.archived);
+    const entry = this.active.chats.find((c) => !c.missing && !c.empty && !c.archived && !this.active.hidden.has(c.projectId));
     if (entry) this.openFolder(entry.folder);
+  }
+
+  async removeProject(id, withChats) {
+    const held = this.all().filter((c) => idOf(c) === id);
+    if (held.some((c) => c.run || c.background || c.pinging)) throw new Error('An AI is still working in that project. Wait for it, or stop it first.');
+    // Closed before anything is deleted, so nothing writes a chat back afterwards.
+    const others = held.filter((c) => c !== this.active);
+    this.others = this.others.filter((c) => !others.includes(c));
+    await Promise.all(others.map((c) => c.dispose()));
+    const shown = held.includes(this.active) ? this.active : null;
+    if (shown) {
+      await shown.closeClaude();
+      if (idOf(shown) === id) shown.closeProject();
+    }
+    this.active.forgetProject(id, withChats);
+    if (shown && !this.active.project) this.openRecent();
+    this.changed();
   }
 
   quickChat(folder) {

@@ -2,7 +2,7 @@
 // does the playing and knows the answers; its page stays out of sight unless you ask to see it.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-const api = window.relaydesk;
+import { here as api } from './here.js';
 const ask = async (op, args) => {
   const reply = await api.musicCall(op, args);
   if (reply?.error) throw new Error(reply.error);
@@ -13,7 +13,7 @@ const act = (name, value) => api.musicAct(name, value);
 // What is playing, or null.
 export function useMusic() {
   const [now, setNow] = useState(null);
-  useEffect(() => (api.remote ? undefined : api.onMusic(setNow)), []);
+  useEffect(() => api?.onMusic(setNow), []);
   return now;
 }
 

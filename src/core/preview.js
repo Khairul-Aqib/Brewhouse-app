@@ -45,8 +45,42 @@ export function previewKey(input) {
   if (ctrl && !input.shift && letter === 'm') return 'music'; // Ctrl+M opens and closes the music page
   if (ctrl && input.shift && letter === 'w') return 'chat'; // Ctrl+Shift+W goes to the chat
   if (ctrl && !input.shift && letter === 'l') return 'address';
+  if (ctrl && !input.shift && letter === 't') return 'newtab';
+  if (ctrl && !input.shift && letter === 'w') return 'closetab';
   if (ctrl && !input.shift && letter === 'r') return 'reload';
   if (key === 'F5' && !input.control && !input.alt && !input.meta) return 'reload';
   if (input.alt && !input.control && !input.shift && !input.meta) return key === 'ArrowLeft' ? 'back' : key === 'ArrowRight' ? 'forward' : null;
   return null;
+}
+
+// The browser's tabs for one project: { tabs: [{ id, url, title }], active }. There is always at least one.
+export const MAX_TABS = 8;
+export function savedTabs(saved, newId, url = '') {
+  const tabs = (Array.isArray(saved?.tabs) ? saved.tabs : [])
+    .filter((t) => t && typeof t.id === 'string' && /^[\w-]{1,80}$/.test(t.id))
+    .filter((t, i, all) => all.findIndex((x) => x.id === t.id) === i).slice(0, MAX_TABS)
+    .map((t) => ({ id: t.id, url: typeof t.url === 'string' ? t.url : '', title: typeof t.title === 'string' ? t.title : '' }));
+  if (!tabs.length) tabs.push({ id: newId(), url, title: '' });
+  return { tabs, active: tabs.some((t) => t.id === saved?.active) ? saved.active : tabs[0].id };
+}
+export function addTab(state, newId, url = '') {
+  if (state.tabs.length >= MAX_TABS) return state;
+  const tab = { id: newId(), url, title: '' };
+  return { tabs: [...state.tabs, tab], active: tab.id };
+}
+export function dropTab(state, id, newId) {
+  const at = state.tabs.findIndex((t) => t.id === id);
+  if (at < 0) return state;
+  const tabs = state.tabs.filter((t) => t.id !== id);
+  if (!tabs.length) return savedTabs(null, newId);
+  return { tabs, active: state.active === id ? tabs[Math.min(at, tabs.length - 1)].id : state.active };
+}
+// A link clicked in a chat: the tab that already has it, else an empty tab, else a new one. With no room left, the tab in front.
+export function tabFor(state, url, newId) {
+  const has = state.tabs.find((t) => t.url === url);
+  if (has) return { ...state, active: has.id };
+  const front = state.tabs.find((t) => t.id === state.active);
+  const empty = front && !front.url ? front : state.tabs.find((t) => !t.url);
+  if (empty) return { ...state, active: empty.id };
+  return addTab(state, newId);
 }

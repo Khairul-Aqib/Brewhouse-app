@@ -2,7 +2,6 @@ import { openedHere } from './openPage.js';
 // The editor's file list: selecting, opening, the right-click menu, the keyboard, and dragging. As in File
 // Explorer, Ctrl and Shift pick several; a folder opens or closes with one press and a file opens with two.
 import { useEffect, useRef, useState } from 'react';
-import { viewed } from './fileRef.jsx';
 import { confirmHere } from './dialog.jsx';
 import { FileMenu, NameBox, Properties } from './fileMenu.jsx';
 import { topmost } from '../core/movedPath.js';
@@ -117,7 +116,7 @@ export function FileTree({ chatId, folder, hidden, shown, active, pick, unsaved,
     setSelected(new Set(all.slice(Math.min(a, b), Math.max(a, b) + 1)));
   };
   const toggle = (path) => setFolds((f) => { const next = new Set(f); if (!next.delete(path)) next.add(path); return next; });
-  const open = (event, e) => { if (e.dir) toggle(e.path); else if (!viewed(event, folder, e.path)) pick(e.path); };
+  const open = (event, e) => { if (e.dir) toggle(e.path); else pick(e.path); };
   const press = (event, e) => {
     if (event.shiftKey) return range(e.path);
     if (event.ctrlKey || event.metaKey) {
@@ -256,7 +255,7 @@ export function FileTree({ chatId, folder, hidden, shown, active, pick, unsaved,
     return [
       ...back,
       ['Open', () => open({}, entry)],
-      ...(!entry.dir && /\.html?$/i.test(entry.name) ? [['Open in preview', () => openedHere({}, { file: `${folder}\\${entry.path.replace(/\//g, '\\')}` })]] : []),
+      ...(!entry.dir && /\.html?$/i.test(entry.name) ? [['Open in preview', () => openedHere({}, { file: `${folder}\\${entry.path.replace(/\//g, '\\')}`, fresh: true })]] : []),
       ...(entry.dir ? [] : [['Open with…', () => act(api.openEntryWith(chatId, entry.path))]]),
       ['Open file location', () => act(api.revealEntry(chatId, entry.path))],
       null,

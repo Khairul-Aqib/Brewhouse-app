@@ -17,7 +17,7 @@ export function Laptop() {
     const timer = setInterval(look, 30000);
     return () => clearInterval(timer);
   }, []);
-  if (!power) return null;
+  if (!power || window.brewhouseHost) return null; // in the app it is shown in the computer switcher instead
   const tone = power.plugged ? '' : power.percent <= 20 ? ' low' : ' on-battery';
   return (
     <span className={`laptop${tone}`} title={power.plugged ? 'Your laptop is plugged in' : 'Your laptop is running on battery'}>

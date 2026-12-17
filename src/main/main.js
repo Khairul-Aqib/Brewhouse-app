@@ -11,6 +11,7 @@ import { findServers } from '../core/servers.js';
 import { previewAddress, serverPorts } from '../core/preview.js';
 import { PreviewViews } from './previewView.js';
 import { MusicPlayer } from './musicView.js';
+import { Companion } from './companion.js';
 import { PageServers, isPage } from '../core/pageServer.js';
 import { gitInfo, gitSet, githubAccounts, githubLogin, githubLogout } from '../core/github.js';
 import { REMOTE, browseFolders } from '../core/desk.js';
@@ -21,6 +22,7 @@ import { Workspace } from '../core/workspace.js';
 import { PhoneAccess, tailscaleCertificate } from '../core/phone.js';
 import { keepUpdated } from './updates.js';
 import { releasePage, releaseStatus } from '../core/releaseStatus.js';
+import { Publisher } from '../core/publish.js';
 import { buildHelper, jobLauncher, terminalLauncher } from '../core/launcher.js';
 import { openSignInWindow } from '../core/signIn.js';
 import { isWebLink } from '../core/links.js';
@@ -32,6 +34,7 @@ import { clearClipboard, readClipboardFiles, writeClipboardFiles } from '../core
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const PAGE = pathToFileURL(join(root, 'src/ui/index.html')).href;
 let win = null;
+let companion = null; // working on another of your computers, from this one
 let workspace; // every open project; workspace.active is the one on screen
 let quitting = false;
 let restarting = false;
@@ -75,6 +78,7 @@ function alertUser({ kind, agent, project, folder, active, projectId, chatId }) 
   note.on('click', () => {
     forget();
     if (win.isDestroyed()) return;
+    companion?.showLocal(); // the reply is on this computer
     if (win.isMinimized()) win.restore();
     win.focus();
     try { workspace.openFolder(folder); } catch (e) { workspace.active.error = e.message; workspace.changed(); }
@@ -105,11 +109,20 @@ const previews = new PreviewViews(() => (win && !win.isDestroyed() ? win : null)
   (address) => shell.openExternal(address),
   (chatId, name) => { if (win && !win.isDestroyed()) win.webContents.send('preview-key', chatId, name); });
 
-// YouTube Music, played out of sight and controlled from the player bar.
-const music = new MusicPlayer(() => (win && !win.isDestroyed() ? win : null),
-  (now) => { if (win && !win.isDestroyed()) win.webContents.send('music', now); },
+const toThere = (channel, ...args) => { const w = companion?.win; if (w && !w.isDestroyed()) w.webContents.send(`companion-host-${channel}`, ...args); };
+// The browser while working on another computer. That computer's page decides what it opens, so it has cookies of
+// its own: nothing you are signed in to in this PC's own browser is signed in there.
+const hostPreviews = new PreviewViews(() => (companion?.win && !companion.win.isDestroyed() ? companion.win : null),
+  (chatId, info) => toThere('preview', chatId, info),
+  (address) => shell.openExternal(address),
+  (chatId, name) => toThere('preview-key', chatId, name),
+  'persist:brewhouse-companion-browser');
+
+// YouTube Music, played out of sight and controlled from the player bar. It is this PC's, whichever computer is shown.
+const music = new MusicPlayer(() => companion?.visible ?? win,
+  (now) => { if (win && !win.isDestroyed()) win.webContents.send('music', now); toThere('music', now); },
   () => previews.secure(),
-  (name) => { if (win && !win.isDestroyed()) win.webContents.send('preview-key', null, name); });
+  (name) => { if (companion?.win) toThere('preview-key', null, name); else if (win && !win.isDestroyed()) win.webContents.send('preview-key', null, name); });
 
 // The app was first called RelayDesk. Its data folder keeps the old name, so saved chats and locks are not lost.
 app.setName('Brewhouse');
@@ -119,7 +132,7 @@ if (process.platform === 'win32') app.setAppUserModelId('Brewhouse.Desktop');
 // Only one copy of the app may run, so one lock manager owns all locks.
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  app.on('second-instance', () => { const shown = companion?.visible ?? win; if (shown) { if (shown.isMinimized()) shown.restore(); shown.focus(); } });
   app.whenReady().then(start).catch((e) => { dialog.showErrorBox('Brewhouse could not start', e.message); app.exit(1); });
 }
 
@@ -145,11 +158,18 @@ function start() {
   updates = keepUpdated(app, (version) => new Notification({ title: 'Brewhouse', body: `Version ${version} is ready. Click Restart now in Brewhouse to install it.`, icon: join(root, 'assets', 'icon.png') }).show());
   registerIpc();
   Menu.setApplicationMenu(null);
+  // The app draws its own title bar. Windows still provides the three window buttons.
+  // Their area stops one pixel short of the bar, so the bar's bottom line shows all the way across.
+  const windowOptions = { width: 1240, height: 780, title: 'Brewhouse',
+    titleBarStyle: 'hidden', titleBarOverlay: { color: '#17100e', symbolColor: '#f6e9d8', height: 47 }, icon: join(root, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'), backgroundColor: '#211815' };
+  companion = new Companion({ dir: dataDir, root, local: () => win, windowOptions, music, previews: hostPreviews, updates: {
+    status: () => updates?.status() ?? null,
+    check: () => { updates?.check(); },
+    // This computer's own window comes back first, as any question about closing is asked there.
+    restart: () => { if (!updates?.ready()) return; companion.showLocal(); updating = true; win.close(); },
+  } });
   win = new BrowserWindow({
-    width: 1240, height: 780, title: 'Brewhouse',
-    // The app draws its own title bar. Windows still provides the three window buttons.
-    // Their area stops one pixel short of the bar, so the bar's bottom line shows all the way across.
-    titleBarStyle: 'hidden', titleBarOverlay: { color: '#17100e', symbolColor: '#f6e9d8', height: 47 }, icon: join(root, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'), backgroundColor: '#211815',
+    ...windowOptions,
     webPreferences: { preload: join(root, 'src/main/preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   // A clicked artifact link opens in your browser. Brewhouse itself never opens another window.
@@ -198,6 +218,7 @@ function start() {
   win.maximize(); // fills the screen; the title bar and taskbar stay
   if (process.argv.includes('--startup')) win.minimize(); // started by Windows: out of the way, not closed
   win.loadURL(PAGE);
+  if (!process.argv.includes('--startup')) win.webContents.once('did-finish-load', () => companion.resume());
   if (process.argv.includes('--shell-dev')) reloadOnChange();
 }
 
@@ -299,6 +320,9 @@ function registerIpc() {
     });
     if (REMOTE.has(name)) remote.set(name, async (...args) => ({ value: await fn(...args) }));
   };
+  fromPage('companion-list', () => companion.list());
+  fromPage('companion-pair', (id, code) => companion.pair(String(id), String(code)).catch((e) => ({ error: e.message })));
+  fromPage('companion-switch', (id) => companion.switchTo(String(id)).catch((e) => ({ error: e.message })));
   fromPage('asked', (id, response) => {
     const answer = questions.get(id);
     questions.delete(id);
@@ -343,6 +367,7 @@ function registerIpc() {
     if (r.response === 1) controller.deleteChat(chat.id);
   });
   handle('rename-project', (id, name) => workspace.active.renameProject(id, name));
+  handle('remove-project', (id, withChats) => workspace.removeProject(String(id), withChats === true));
   handle('set-name', (name) => workspace.active.setYourName(name));
   handle('save-rail', (items) => workspace.active.saveRail(items));
   handle('choose-project-picture', async (id) => {
@@ -427,11 +452,22 @@ function registerIpc() {
   // An ordinary close, with its question about a running AI or server. The installer starts only if that goes ahead.
   fromPage('update-restart', () => { if (!updates?.ready()) return; updating = true; win.close(); });
   fromPage('files-stamp', inProject((p, path) => fileStamp(p.folder, String(path))));
-  fromPage('release-status', inProject((p) => releaseStatus(p.folder)));
+  const publisher = new Publisher();
+  fromPage('release-status', inProject((p) => {
+    const build = releaseStatus(p.folder);
+    return build && { ...build, publish: publisher.status(p.folder, build) };
+  }));
+  // Only ever started by the Publish button on the release card, in this computer's own window.
+  fromPage('release-publish', inProject(async (p, notes) => {
+    if (!p.chat.trusted) return { error: 'Trust this folder first.' };
+    publisher.publish(p.folder, String(notes ?? '')).catch(() => {});
+    return {};
+  }));
+  fromPage('release-cancel', inProject((p) => { publisher.cancel(p.folder); return {}; }));
   // Opens only the project's release folder, or its own release page on GitHub. The window says which, not where.
   fromPage('release-open', inProject((p, what) => {
     if (what === 'folder' && releaseStatus(p.folder)) return void shell.openPath(join(p.folder, 'release'));
-    const page = what === 'page' && releasePage(p.folder);
+    const page = what === 'page' ? releasePage(p.folder) : what === 'published' ? publisher.status(p.folder, releaseStatus(p.folder))?.page : null;
     if (page) shell.openExternal(page);
   }));
   // Your terminals are kept by folder; the window only names the chat that is open.
@@ -442,10 +478,10 @@ function registerIpc() {
   fromPage('shell-resize', inProject((p, n, cols, rows) => { if (shellKey(p, n)) shells.resize(shellKey(p, n), cols, rows); }));
   fromPage('shell-close', inProject((p, n) => { if (shellKey(p, n)) shells.close(shellKey(p, n)); }));
   // The preview names a chat and an address you typed. Only plain web addresses are opened.
-  fromPage('preview-show', inProject((p, address, box) => {
+  fromPage('preview-show', inProject((p, address, box, tab) => {
     const to = address == null ? null : previewAddress(address);
     if (address != null && !to) return { error: 'That is not a web address. Try localhost:5173 or https://example.com.' };
-    return { info: previews.show(p.id, to, box) };
+    return { info: previews.show(typeof tab === 'string' && /^[\w-]{1,80}$/.test(tab) ? tab : p.id, to, box) };
   }));
   fromPage('preview-bounds', (box) => previews.setBounds(box));
   fromPage('preview-hide', () => previews.hide());
@@ -624,7 +660,7 @@ function registerIpc() {
 }
 
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => { shells.closeAll(); previews.closeAll(); music.close(); pages.closeAll(); });
+app.on('will-quit', () => { shells.closeAll(); previews.closeAll(); hostPreviews.closeAll(); music.close(); pages.closeAll(); });
 app.on('will-quit', () => { if (updating) updates.install(); });
 // Restart is an ordinary close, with its question about a running AI, followed by a new start.
 // Without --startup, or a restart after Windows started Brewhouse would open minimized.

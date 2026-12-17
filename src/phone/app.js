@@ -1088,6 +1088,9 @@ function chat(id, projectId, data) {
   paintLater(approval ? null : data.later, projectId, id);
 }
 
+// Opened from another computer's "Play music on": this page is only the music, and pairs for only that.
+const musicOnly = new URLSearchParams(location.search).has('music');
+
 function pairing(problem) {
   header('Pair this device', 'Do this once');
   if (shown.startsWith('pair|') && !problem) return; // a half-typed code is left alone
@@ -1095,19 +1098,28 @@ function pairing(problem) {
   const button = make('button', {}, 'Pair');
   button.onclick = async () => {
     button.disabled = true;
-    const { error } = await post('/api/pair', { code: input.value.trim() });
+    const { error } = await post('/api/pair', { code: input.value.trim(), ...(musicOnly && { music: true }) });
     shown = '';
     if (error) pairing(error); else load();
   };
   shown = '';
   draw(`pair|${problem ?? ''}`, [make('div', { class: 'pair' }, picture('app'), make('b', {}, 'Enter the code shown on your PC'), input, button,
-    problem ? make('p', { class: 'bad' }, problem) : make('p', { class: 'note' }, 'On the PC: your picture → Devices → Make a pairing code'))]);
+    problem ? make('p', { class: 'bad' }, problem) : make('p', { class: 'note' }, 'On the PC: your picture → Devices → Make a pairing code'),
+    musicOnly && make('p', { class: 'note' }, 'This phone will only be able to control the music there.'))]);
 }
 
 async function load() {
   clearTimeout(timer);
   const mine = ++turn;
   const [kind, id, projectId] = location.hash.slice(1).split('/');
+  if (musicOnly && typeof music === 'object') {
+    const me = await fetch('/api/me').catch(() => null);
+    if (mine !== turn) return;
+    hideComposer(); sheet(null, null, null);
+    if (me?.status === 401) { music.leave(); return pairing(); }
+    if (location.hash !== '#music') history.replaceState(history.state, '', `${location.pathname}${location.search}#music`);
+    return music.enter();
+  }
   if (kind === 'music' && typeof music === 'object') { hideComposer(); sheet(null, null, null); return music.enter(); }
   if (typeof music === 'object') music.leave();
   const path = kind === 'p' || (kind === 'n' && id) ? `/api/project/${id}` : kind === 'c' ? `/api/chat/${id}` : '/api/home';

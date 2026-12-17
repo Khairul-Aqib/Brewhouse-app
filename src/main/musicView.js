@@ -18,6 +18,7 @@ export class MusicPlayer {
     Object.assign(this, { window, send, secure, keys });
     this.view = null;
     this.attached = false;
+    this.on = null; // the window its page is drawn on
     this.timer = null;
     this.busy = false;
     this.last = 'null';
@@ -144,13 +145,14 @@ export class MusicPlayer {
     const win = this.window();
     if (!win) return;
     if (!this.view) this.make();
-    if (!this.attached) { win.contentView.addChildView(this.view); this.attached = true; }
+    if (this.attached && this.on !== win) this.hide();
+    if (!this.attached) { win.contentView.addChildView(this.view); this.attached = true; this.on = win; }
     this.setBounds(box);
   }
 
   setBounds(box) {
-    const win = this.window();
-    if (!win || !this.attached) return;
+    const win = this.on;
+    if (!win || win.isDestroyed() || !this.attached) return;
     const [width, height] = win.getContentSize();
     const bounds = previewBounds(box, win.webContents.getZoomFactor(), { width, height });
     this.view.setVisible(Boolean(bounds));
@@ -158,10 +160,14 @@ export class MusicPlayer {
   }
 
   hide() {
-    const win = this.window();
-    if (win && this.attached) { try { win.contentView.removeChildView(this.view); } catch { /* already removed */ } }
+    const win = this.on;
+    if (win && !win.isDestroyed() && this.attached) { try { win.contentView.removeChildView(this.view); } catch { /* already removed */ } }
     this.attached = false;
+    this.on = null;
   }
+
+  // For a window that has only just started listening: the next look is sent even if nothing changed.
+  resend() { this.last = ''; }
 
   // Scripts are run only while the page really is YouTube Music, not a sign-in page or anywhere a link led.
   page() {

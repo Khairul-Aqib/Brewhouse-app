@@ -17,7 +17,8 @@ const failed = (address, why) => 'data:text/html;charset=utf-8,' + encodeURIComp
 export class PreviewViews {
   // window: () => the main window. send: (chatId, info) tells the window what the page is doing. outside: (address) opens it in your browser.
   // keys: (chatId, name) hands the window a key the page was given, such as 'toggle' (Ctrl+Shift+Q) to close the browser part.
-  constructor(window, send, outside, keys) {
+  constructor(window, send, outside, keys, partition = PARTITION) {
+    this.partition = partition;
     this.window = window;
     this.send = send;
     this.outside = outside;
@@ -30,7 +31,7 @@ export class PreviewViews {
   secure() {
     if (this.secured) return;
     this.secured = true;
-    const ses = session.fromPartition(PARTITION);
+    const ses = session.fromPartition(this.partition);
     ses.setPermissionRequestHandler((_contents, _permission, answer) => answer(false));
     ses.setPermissionCheckHandler(() => false);
     ses.on('will-download', (event) => event.preventDefault());
@@ -46,7 +47,7 @@ export class PreviewViews {
 
   make(chatId) {
     this.secure();
-    const view = new WebContentsView({ webPreferences: { partition: PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false } });
+    const view = new WebContentsView({ webPreferences: { partition: this.partition, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false } });
     view.setBackgroundColor('#ffffff');
     const entry = { view, failedAddress: null };
     const c = view.webContents;
@@ -107,7 +108,16 @@ export class PreviewViews {
     this.current = null;
   }
 
+  close(key) {
+    const entry = this.views.get(key);
+    if (!entry) return;
+    if (this.current === entry) this.hide();
+    this.views.delete(key);
+    try { entry.view.webContents.close(); } catch { /* already gone */ }
+  }
+
   nav(action, which = this.current) {
+    if (action.startsWith('close:')) return this.close(action.slice(6)); // a tab that was closed
     const entry = which;
     if (!entry) return;
     const c = entry.view.webContents;
@@ -131,7 +141,7 @@ export class PreviewViews {
 
   // Signs you out of every site: cookies, what sites stored, the cache and remembered passwords for this session.
   async clearData() {
-    const ses = session.fromPartition(PARTITION);
+    const ses = session.fromPartition(this.partition);
     await ses.clearStorageData();
     await ses.clearCache();
     await ses.clearAuthCache();

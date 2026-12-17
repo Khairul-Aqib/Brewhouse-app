@@ -117,7 +117,7 @@ export class PhoneAccess {
       on: this.data.on, listening, error: this.error,
       url: listening ? this.url : null, secure: Boolean(this.domain),
       code: code?.digits ?? null,
-      devices: this.data.devices.map(({ id, name, added, access }) => ({ id, name, added, access: access === 'full' ? 'full' : 'basic' })),
+      devices: this.data.devices.map(({ id, name, added, access }) => ({ id, name, added, access: ['full', 'music'].includes(access) ? access : 'basic' })),
     };
   }
 
@@ -347,6 +347,8 @@ export class PhoneAccess {
       if (!this.knownHost(req.headers.host)) return reply(403, { error: 'Unknown address.' });
       const { pathname } = new URL(req.url, 'http://phone');
       if (req.method === 'POST' && pathname === '/api/pair') return this.pair(req, reply);
+      // A phone paired for music gets the music and nothing else: no chats, no boards, no notifications about them.
+      if (pathname.startsWith('/api/') && !/^\/api\/(me|music|music\/computers|music\/art)$/.test(pathname) && this.deviceOf(req)?.access === 'music') return reply(403, { error: 'This phone was paired for music only.' });
       if (req.method === 'POST' && pathname === '/api/push') return this.subscribe(req, reply);
       if (req.method === 'POST' && pathname === '/api/desk/rpc') return this.deskCall(req, reply);
       if (req.method === 'POST' && pathname === '/api/restart') return this.restartCall(req, reply);
@@ -359,7 +361,7 @@ export class PhoneAccess {
       if (pathname === '/desk/manifest.json') return reply(200, DESK_MANIFEST, 'application/manifest+json'); // a browser asks for this without a cookie
       if (pathname === '/desk' || pathname === '/desk/') return this.deskPage(req, reply);
       if (!this.deviceOf(req)) return reply(401, { error: 'This phone is not paired.' });
-      if (pathname === '/api/me') return reply(200, { access: this.deskOf(req) ? 'full' : 'basic', name: hostname() });
+      if (pathname === '/api/me') return reply(200, { access: this.deskOf(req) ? 'full' : this.deviceOf(req).access === 'music' ? 'music' : 'basic', name: hostname() });
       if (pathname === '/api/desk/events') return this.events(req, res);
       if (pathname.startsWith('/api/music')) return this.musicRead(req, reply);
       if (pathname === '/desk/bridge.js' || pathname === '/dist/app.js' || pathname === '/dist/app.css' || pathname === '/src/ui/style.css' || pathname.startsWith('/assets/')) {
@@ -508,7 +510,7 @@ export class PhoneAccess {
       const browser = /Edg\//.test(agent) ? 'Edge' : /Firefox\//.test(agent) ? 'Firefox' : /Chrome\//.test(agent) ? 'Chrome' : /Safari\//.test(agent) ? 'Safari' : 'Browser';
       const system = /Windows/.test(agent) ? ' on Windows' : /Macintosh/.test(agent) ? ' on a Mac' : /Linux/.test(agent) ? ' on Linux' : '';
       const name = /Android/i.test(agent) ? 'Android phone' : /iPhone|iPad/i.test(agent) ? 'iPhone or iPad' : `${browser}${system}`;
-      this.data.devices.push({ id: randomUUID(), name, added: new Date(this.now()).toISOString(), token: hash(token), access: 'full' });
+      this.data.devices.push({ id: randomUUID(), name, added: new Date(this.now()).toISOString(), token: hash(token), access: body.music === true ? 'music' : 'full' });
       this.save();
       this.onChange();
       return reply(200, { ok: true }, 'application/json', { 'Set-Cookie': `phone=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${this.domain ? '; Secure' : ''}` });

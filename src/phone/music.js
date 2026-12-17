@@ -7,6 +7,17 @@ const music = (() => {
     volume: 'M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7', muted: 'M11 5 6 9H2v6h4l5 4zM22 9l-6 6M16 9l6 6',
     down: 'm6 9 6 6 6-6', back: 'm15 18-6-6 6-6', check: 'm5 12 5 5L20 7', PC: 'M3 4h18v12H3zM8 20h8M12 16v4', Laptop: 'M5 5h14v10H5zM2 19h20',
   };
+  // Set when this page was opened from another of your computers, to control the music here.
+  const from = (() => {
+    try {
+      const url = new URL(new URLSearchParams(location.search).get('back'));
+      return /^https?:$/.test(url.protocol) && (url.hostname.endsWith('.ts.net') || /^(100|127)(\.\d+){3}$/.test(url.hostname)) ? url.origin : null;
+    } catch { return null; }
+  })();
+  async function goBack() {
+    await post('/api/music', { op: 'pause' });
+    location.href = `${from}/?phone`;
+  }
   const FILLED = new Set(['prev', 'next', 'pause', 'play']);
   function icon(name) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -59,7 +70,7 @@ const music = (() => {
     if (!root || root.hidden) return;
     try {
       const answer = await fetch('/api/music');
-      if (answer.status === 401) { leave(); return go(''); }
+      if (answer.status === 401) { leave(); return musicOnly ? load() : go(''); }
       if (!answer.ok) throw new Error();
       now = (await answer.json()).now;
       offline = false;
@@ -98,13 +109,14 @@ const music = (() => {
       p.seek, make('div', { class: 'm-times' }, p.time, p.total),
       make('div', { class: 'm-controls' }, p.shuffle, button('Previous', 'm-icon', () => act('previous'), icon('prev')), p.play, button('Next', 'm-icon', () => act('next'), icon('next')), p.repeat),
       make('div', { class: 'm-volume' }, p.mute, p.volume), p.tabs, p.tab);
-    root = make('section', { id: 'music', hidden: '' }, make('div', { class: 'm-top' }, button('Back', 'm-icon', back, icon('back')), chip, make('i')), body, mini, player);
+    root = make('section', { id: 'music', hidden: '' }, make('div', { class: 'm-top' }, button('Back', 'm-icon', back, icon('back')), chip, make('i')), from && button('Back to your laptop’s chats', 'm-home', goBack, '‹ Back to your laptop’s chats'), body, mini, player);
     document.body.append(root);
   }
   const fill = (input) => input.style.setProperty('--f', `${(Number(input.value) / (Number(input.max) || 1)) * 100}%`);
 
   function back() {
     if (view.kind === 'list') return show(view.from);
+    if (from) return goBack();
     go('');
   }
   function showPlayer(open) {
@@ -249,10 +261,10 @@ const music = (() => {
         if (c.here) return close();
         // Music plays on one at a time, so this one is paused before going to the other.
         await post('/api/music', { op: 'pause' });
-        location.href = `${c.url}/?phone#music`;
+        location.href = c.url === from ? `${c.url}/?phone#music` : `${c.url}/?phone&music&back=${encodeURIComponent(location.origin)}#music`;
       }, icon(c.label), make('span', { class: 'm-words' }, make('b', {}, c.label),
-        make('small', {}, c.here ? (now?.playing ? `${now.title} · ${now.artist}` : 'Not playing') : c.online ? 'On · tap to switch' : 'Off or asleep')), c.here && icon('check'));
-      node.disabled = !c.online;
+        make('small', {}, c.here ? (now?.playing ? `${now.title} · ${now.artist}` : 'Not playing') : !c.online ? 'Off or asleep' : c.ready === false ? 'Brewhouse isn’t answering' : 'On · tap to switch')), c.here && icon('check'));
+      node.disabled = !c.online || c.ready === false;
       return node;
     }));
     fillList();

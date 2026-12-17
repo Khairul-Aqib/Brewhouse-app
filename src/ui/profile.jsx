@@ -7,13 +7,14 @@ import { GitHubTab } from './github.jsx';
 import { Defaults } from './defaults.jsx';
 import { Preferences } from './preferences.jsx';
 import { Updates } from './update.jsx';
+import { Versions } from './versions.jsx';
 import { Guide } from './guide.jsx';
 import { ThemesTab } from './themes.jsx';
 import { useTheme, userPicture } from './theme.js';
 import { confirmHere } from './dialog.jsx';
 
 const api = window.relaydesk;
-const TABS = ['Profile', 'Defaults', 'Preferences', 'Plugins', 'Devices', 'GitHub', ...(api.remote ? ['Guide'] : ['Themes', 'Guide', 'Updates'])];
+const TABS = ['Profile', 'Defaults', 'Preferences', 'Plugins', 'Devices', 'GitHub', ...(api.remote ? ['Guide', ...(window.brewhouseHost ? ['Versions'] : [])] : ['Themes', 'Guide', 'Updates'])];
 
 // The sign-in check answers in words, for example "Signed in: a@b.com, plan max".
 export const signedIn = (text) => /^Signed in: ([^,\n]+)(?:, plan ([^\n]+))?/.exec(text ?? '');
@@ -102,7 +103,7 @@ function Devices({ s }) {
               {/phone|iphone|ipad/i.test(d.name) ? <PhoneIcon /> : <ComputerIcon />}
               <span className="grow"><b>{d.name}</b>
                 <small>Paired {new Date(d.added).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</small>
-                <small>{d.access === 'full' ? 'Can do everything, including files and terminals' : 'Chat and board only'}</small></span>
+                <small>{d.access === 'full' ? 'Can do everything, including files and terminals' : d.access === 'music' ? 'Music only' : 'Chat and board only'}</small></span>
               {!away && <button onClick={() => remove(d)}>Remove</button>}
             </div>
           ))}
@@ -220,6 +221,7 @@ export function Profile({ s, close, manage, start = 'Profile' }) {
           {tab === 'Themes' && <ThemesTab />}
           {tab === 'Guide' && <Guide start={start === 'Shortcuts' ? 'Shortcuts' : 'How to'} />}
           {tab === 'Updates' && <Updates />}
+          {tab === 'Versions' && <Versions />}
         </div>
       </main>
     </div>

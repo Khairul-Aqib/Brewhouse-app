@@ -36,7 +36,7 @@ const PING_AFTER = 50 * 60 * 1000;
 const PING = 'Brewhouse keep-warm message. Reply with the single word: warm. Do not use any tools.';
 
 // The same for every project that is open at once, so they share one copy.
-const SHARED = ['yourName', 'prefs', 'saved', 'limits', 'names', 'pictures', 'lastUsed', 'boards', 'plugins', 'found', 'guard',
+const SHARED = ['yourName', 'prefs', 'saved', 'limits', 'names', 'hidden', 'pictures', 'lastUsed', 'boards', 'plugins', 'found', 'guard',
   'signingIn', 'checks', 'codexLists', 'agyLists', 'rail', 'locks', 'profiles', 'chats', 'queued', 'later', 'checkins', 'defaults', 'projectSettings'];
 const AI = { claude: 'Claude', codex: 'Codex', agy: 'Gemini' };
 
@@ -91,6 +91,9 @@ export class Controller {
     // Names you gave projects. Only what Brewhouse shows changes; the folder is not touched.
     this.namesPath = join(dataDir, 'names.json');
     if (first) this.names = readJson(this.namesPath, null) ?? {};
+    // Projects you removed from Brewhouse but kept the chats of. Opening the folder again brings one back.
+    this.hiddenPath = join(dataDir, 'hidden-projects.json');
+    if (first) { const ids = readJson(this.hiddenPath, null); this.hidden = new Set(Array.isArray(ids) ? ids : []); }
     // How you arranged and grouped the projects down the left.
     this.railPath = join(dataDir, 'rail.json');
     if (first) this.rail = cleanRail(readJson(this.railPath, null) ?? []);
@@ -166,7 +169,8 @@ export class Controller {
     const p = this.project;
     const lock = p ? this.locks.find(p.key) : null;
     return {
-      projects: listProjects(this.chats).map((x) => ({ ...x, name: this.names[x.id] ?? x.name, picture: this.pictureOf(x.id) })),
+      projects: listProjects(this.chats).filter((x) => !this.hidden.has(x.id)).map((x) => ({ ...x, name: this.names[x.id] ?? x.name, picture: this.pictureOf(x.id),
+        chatCount: this.chats.filter((c) => c.projectId === x.id && !c.empty).length })),
       // Only the open project's chats. An empty one shows only while it is open.
       chats: p ? this.chats.filter((c) => c.projectId === hashKey(p.key) && (!c.empty || c.id === p.id))
         .sort((a, b) => Number(b.empty) - Number(a.empty)) : [], // a new chat goes on top
@@ -247,6 +251,7 @@ export class Controller {
     if (this.run) throw new Error('Stop the current run first.');
     if (folder.startsWith('\\\\')) throw new Error('Network folders are not supported.');
     const key = folderKey(folder);
+    if (this.hidden.delete(hashKey(key))) writeJson(this.hiddenPath, [...this.hidden]);
     this.refreshChats();
     const mine = this.chats.filter((c) => c.projectId === hashKey(key));
     const latest = mine.find((c) => !c.archived);
@@ -420,7 +425,7 @@ export class Controller {
   search(query) {
     this.refreshChats();
     const names = new Map(listProjects(this.chats).map((x) => [x.id, this.names[x.id] ?? x.name]));
-    return searchChats(this.chatDir, this.chats, query).map(({ folder, ...hit }) => ({ ...hit, project: names.get(hit.projectId) ?? '' }));
+    return searchChats(this.chatDir, this.chats.filter((c) => !this.hidden.has(c.projectId)), query).map(({ folder, ...hit }) => ({ ...hit, project: names.get(hit.projectId) ?? '' }));
   }
 
   screen() { return this.claude?.session.screen ?? ''; }
@@ -523,6 +528,25 @@ export class Controller {
   }
 
   refreshChats() { this.chats = listChats(this.chatDir); }
+
+  // Takes a project out of Brewhouse. Its folder is never touched. Its chats are kept unless you asked for them
+  // to go too, and its board is always kept. The workspace closes the project first.
+  forgetProject(id, withChats) {
+    this.refreshChats();
+    const mine = this.chats.filter((c) => c.projectId === id);
+    if (withChats) {
+      for (const chat of mine) {
+        unlinkSync(chatPath(this.chatDir, chat.id));
+        rmSync(this.imageDir(chat.id), { recursive: true, force: true });
+        this.queued.delete(chat.id);
+        this.later.delete(chat.id);
+      }
+      this.hidden.delete(id);
+    } else if (mine.length) this.hidden.add(id);
+    writeJson(this.hiddenPath, [...this.hidden]);
+    this.refreshChats();
+    this.changed();
+  }
 
   openProject(projectId) {
     const entry = this.chats.find((c) => c.projectId === projectId);

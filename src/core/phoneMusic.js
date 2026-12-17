@@ -46,11 +46,22 @@ export function computersIn(status, { secure, port }) {
   return found.map((c, i) => ({ ...c, label: labels.indexOf(labels[i]) === labels.lastIndexOf(labels[i]) ? labels[i] : c.name }));
 }
 
+// Being on in Tailscale is not the same as Brewhouse answering there, so each of the others is asked.
+export async function withReady(list, ask = fetch) {
+  return Promise.all(list.map(async (c) => {
+    if (c.here || !c.online) return { ...c, ready: c.here };
+    try {
+      const res = await ask(`${c.url}/desk/manifest.json`, { redirect: 'error', signal: AbortSignal.timeout(2500) });
+      return { ...c, ready: res.ok && (await res.json()).id === '/desk' };
+    } catch { return { ...c, ready: false }; }
+  }));
+}
+
 export async function computers(options) {
   const exe = join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Tailscale', 'tailscale.exe');
   try {
     const { stdout } = await promisify(execFile)(exe, ['status', '--json'], { windowsHide: true, timeout: 8000 });
-    return computersIn(JSON.parse(stdout), options);
+    return await withReady(computersIn(JSON.parse(stdout), options));
   } catch {
     return [{ name: hostname(), label: labelOf(hostname()), here: true, online: true, url: '' }];
   }

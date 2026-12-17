@@ -18,7 +18,7 @@ function useRelease(chatId) {
       const status = await api.releaseStatus(chatId).catch(() => null);
       if (gone) return;
       setFound(status && { ...status, chatId });
-      timer = setTimeout(look, status?.state === 'running' ? 800 : 2500);
+      timer = setTimeout(look, status?.state === 'running' || status?.publish?.state === 'uploading' ? 500 : 1500);
     };
     look();
     return () => { gone = true; clearTimeout(timer); };
@@ -39,6 +39,73 @@ function Copy({ text, label }) {
   useEffect(() => { if (!copied) return; const t = setTimeout(() => setCopied(false), 1500); return () => clearTimeout(t); }, [copied]);
   return <button type="button" onClick={() => { api.copy(text); setCopied(true); }}>{copied ? 'Copied' : label}</button>;
 }
+
+const mb = (bytes) => Math.round(bytes / 1048576);
+
+// A finished build on this computer: publish it, watch it upload, and where it went.
+function Publishing({ build, chatId }) {
+  const p = build.publish;
+  const [notes, setNotes] = useState(null); // your edited notes; null while they are as written
+  const [editing, setEditing] = useState(false);
+  const [asked, setAsked] = useState(false); // pressed, and the first answer is not back yet
+  const [problem, setProblem] = useState('');
+  useEffect(() => { setAsked(false); }, [p.state, p.error]);
+  const text = notes ?? build.notes;
+  const publish = async () => {
+    setAsked(true); setEditing(false); setProblem('');
+    const r = await api.releasePublish(chatId, text);
+    if (r?.error) { setProblem(r.error); setAsked(false); }
+  };
+  if (p.state === 'published') {
+    return (
+      <>
+        <div className="release-note">Installed copies of Brewhouse will offer the update.</div>
+        <div className="release-acts">
+          <button type="button" onClick={() => api.releaseOpen(chatId, 'published')}>View on GitHub</button>
+          <Copy text={p.download} label="Copy download link" />
+          <span>v{build.version}</span>
+        </div>
+      </>
+    );
+  }
+  if (p.state === 'uploading') {
+    const total = p.files.reduce((n, f) => n + f.size, 0) || 1;
+    const sent = p.files.reduce((n, f) => n + f.sent, 0);
+    const current = p.files.find((f) => f.sent < f.size);
+    return (
+      <>
+        <div className="release-up-bar"><i style={{ width: `${(sent / total) * 100}%` }} /></div>
+        <div className="release-up">
+          {p.files.map((f) => (
+            <div key={f.name} className={f.sent >= f.size ? 'finished' : f === current ? 'now-up' : ''}>
+              <span>{f.sent >= f.size ? '✓ ' : f === current ? '↑ ' : ''}{f.name}</span>
+              <span>{f.sent >= f.size ? 'done' : f !== current ? 'waiting' : f.size > 1048576 ? `${mb(f.sent)} of ${mb(f.size)} MB` : 'uploading'}</span>
+            </div>
+          ))}
+        </div>
+        <div className="release-note">No one gets the update until all three files are up.</div>
+        <div className="release-acts"><button type="button" disabled={p.finishing} onClick={() => api.releaseCancel(chatId)}>Cancel</button></div>
+      </>
+    );
+  }
+  return (
+    <>
+      <div className="release-notes-head"><b>Release notes</b><button type="button" onClick={() => setEditing(!editing)}>{editing ? 'Done' : 'Edit'}</button></div>
+      {editing
+        ? <textarea className="release-notes release-edit" autoFocus aria-label="Release notes" maxLength={20000} value={text} onChange={(e) => setNotes(e.target.value)} />
+        : <div className="release-notes">{text ? <Markdown text={text} /> : 'No notes yet.'}</div>}
+      <div className="release-note">Brewhouse-Setup.exe{build.size ? ` · ${mb(build.size)} MB` : ''}, plus 2 update files</div>
+      {(problem || p.state === 'failed') && <pre className="release-error" role="alert">{problem || p.error}</pre>}
+      <div className="release-acts">
+        <button type="button" className="go" disabled={asked} onClick={publish}>{p.state === 'failed' ? 'Try again' : `Publish ${build.version}`}</button>
+        <button type="button" onClick={() => api.releaseOpen(chatId, 'folder')}>Open folder</button>
+        {p.state === 'failed' && <button type="button" onClick={() => api.releaseOpen(chatId, 'page')}>GitHub release page</button>}
+        <span>v{build.version}</span>
+      </div>
+    </>
+  );
+}
+const HEADLINE = { uploading: (v) => `Publishing Brewhouse ${v}…`, published: (v) => `Brewhouse ${v} is published` };
 
 export function Release({ chatId, messages, running, busy }) {
   const build = useRelease(chatId);
@@ -71,7 +138,7 @@ export function Release({ chatId, messages, running, busy }) {
           <div className="now">
             <Stamp status={live ? 'waiting' : build.state === 'done' ? 'finished' : 'failed'} />
             {live ? <span className="doing" role="status">Brewing Brewhouse {build.version}…</span>
-              : <b role="status">{build.state === 'done' ? `Brewhouse ${build.version} is ready to publish` : `Stopped at ${STAGES[at][1]}`}</b>}
+              : <b role="status">{build.state === 'done' ? (HEADLINE[build.publish?.state]?.(build.version) ?? `Brewhouse ${build.version} is ready to publish`) : `Stopped at ${STAGES[at][1]}`}</b>}
             {live && <span className="release-pct">{Math.floor((passed / total) * 100)}%</span>}
           </div>
           <div className="punch">
@@ -92,7 +159,8 @@ export function Release({ chatId, messages, running, busy }) {
               <div className="release-note">{DOING[build.stage]} · {left > 5 ? `about ${left < 60 ? `${left}s` : `${Math.round(left / 60)} min`} left` : 'almost done'}</div>
             </>
           )}
-          {build.state === 'done' && (
+          {build.state === 'done' && build.publish && !api.remote && <Publishing key={build.version} build={build} chatId={chatId} />}
+          {build.state === 'done' && (!build.publish || api.remote) && (
             <>
               <div className="release-path"><code>{build.folder}</code><Copy text={build.folder} label="Copy path" /></div>
               <div className="release-files">

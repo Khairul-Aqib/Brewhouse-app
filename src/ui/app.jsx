@@ -11,6 +11,8 @@ import { showSaved } from './saved.jsx';
 import { Files } from './fileRef.jsx';
 import { addressed } from '../core/addressed.js';
 import { Laptop } from './laptop.jsx';
+import { Computers } from './computers.jsx';
+import { here } from './here.js';
 import { Browser } from './preview.jsx';
 import { setPageOpener } from './openPage.js';
 import { MusicPage, Pill, useMusic } from './music.jsx';
@@ -218,6 +220,7 @@ function App() {
   useEffect(() => { if (browserOpen && s?.chatId) setBrowserUsed(s.chatId); }, [browserOpen, s?.chatId]);
   useEffect(() => { if (filesOpen) setBrowserOpen(false); }, [filesOpen]); // the editor and the browser each take the whole window
   useEffect(() => { if (filesOpen || browserOpen) setMusicOpen(false); }, [filesOpen, browserOpen]);
+  useEffect(() => { if (boardOpen || profileOpen) setBrowserOpen(false); }, [boardOpen, profileOpen]); // both open where the chat is
   useEffect(() => { setMusicOpen(false); }, [s?.chatId]);
   // These open where the chat is, so the music page makes way for them.
   const overChat = [boardOpen, profileOpen, searchOpen, modelsOpen, effortsOpen, changesOpen, replayOpen, notesOpen, accountsOpen].some(Boolean);
@@ -242,13 +245,13 @@ function App() {
   useEffect(() => {
     if (!s?.chatId) return undefined;
     const chat = s.chatId;
-    setPageOpener(async ({ file, address }) => {
+    setPageOpener(async ({ file, address, fresh }) => {
       if (file) {
         const r = await window.relaydesk.previewFile(file);
         if (!r?.address) return window.relaydesk.openPath(file); // not a page it can show, so it opens as it used to
         address = r.address;
       }
-      setPageGoto({ chat, address, n: Date.now() });
+      setPageGoto({ chat, address, fresh, n: Date.now() });
       fromEditor.current = filesOpen;
       setFilesOpen(false);
       setBrowserOpen(true);
@@ -259,7 +262,7 @@ function App() {
   const toggleNow = useRef(() => {}); // set to the current toggleBrowser further down
   // Ctrl+Shift+Q works wherever the cursor is, including in a terminal, which the menu leaves its keys to.
   useEffect(() => {
-    if (api.remote) return undefined;
+    if (!here) return undefined;
     const press = (e) => {
       if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey || e.key.toLowerCase() !== 'q' || document.querySelector('.overlay')) return;
       e.preventDefault();
@@ -273,7 +276,7 @@ function App() {
   const musicNow = useRef(() => {}); // set to the current toggleMusic further down
   const fromMusic = useRef({ files: false, browser: false });
   useEffect(() => {
-    if (api.remote) return undefined;
+    if (!here) return undefined;
     const press = (e) => {
       if (!e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || e.key.toLowerCase() !== 'm' || document.querySelector('.overlay')) return;
       e.preventDefault();
@@ -281,13 +284,13 @@ function App() {
       if (!e.repeat) musicNow.current();
     };
     window.addEventListener('keydown', press, true);
-    const stop = api.onPreviewKey((_id, name) => { if (name === 'music' && !document.querySelector('.overlay')) musicNow.current(); });
+    const stop = here.onPreviewKey((_id, name) => { if (name === 'music' && !document.querySelector('.overlay')) musicNow.current(); });
     return () => { window.removeEventListener('keydown', press, true); stop(); };
   }, []);
   // And Ctrl+Shift+W goes to the chat, from wherever you are.
   const chatNow = useRef(() => {}); // set to the current showChat further down
   useEffect(() => {
-    if (api.remote) return undefined;
+    if (!here) return undefined;
     const press = (e) => {
       if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey || e.key.toLowerCase() !== 'w' || document.querySelector('.overlay')) return;
       e.preventDefault();
@@ -295,7 +298,7 @@ function App() {
       if (!e.repeat) chatNow.current();
     };
     window.addEventListener('keydown', press, true);
-    const stop = api.onPreviewKey((_id, name) => { if (name === 'chat' && !document.querySelector('.overlay')) chatNow.current(); });
+    const stop = here.onPreviewKey((_id, name) => { if (name === 'chat' && !document.querySelector('.overlay')) chatNow.current(); });
     return () => { window.removeEventListener('keydown', press, true); stop(); };
   }, []);
   if (!s) return null;
@@ -349,7 +352,7 @@ function App() {
     const viewMenu = { name: 'View', items: [{ label: 'Your profile', checked: profileOpen, run: () => setProfileOpen((open) => !open) }, shortcutsItem, ...inBrowser] };
     return (
       <div className="window">
-        <MenuBar menus={[fileMenu, viewMenu]} right={api.remote ? laptop : <Pill now={nowPlaying} />} />
+        <MenuBar menus={[fileMenu, viewMenu]} right={<>{here && <Pill now={nowPlaying} />}{laptop}<Computers /></>} />
         <ProjectPicker s={s} />
         {mine && (
           <div className="home-account">
@@ -408,7 +411,7 @@ function App() {
     ] },
     { name: 'View', items: [
       { label: 'Your profile', checked: profileOpen, run: () => { setBoardOpen(false); setProfileOpen((open) => !open); } },
-      ...(api.remote ? [] : [{ label: 'Chat', key: 'Ctrl+Shift+W', run: () => chatNow.current() }]),
+      ...(!here ? [] : [{ label: 'Chat', key: 'Ctrl+Shift+W', run: () => chatNow.current() }]),
       { label: 'Type a message', key: 'Ctrl+T', run: () => document.querySelector('.composer textarea')?.focus() },
       { label: 'Chat list', key: 'Ctrl+S', checked: chatsOpen, run: () => { setChatsSmooth(true); setChatsOpen((open) => !open); } },
       { label: 'Usage and agents panel', key: 'Ctrl+B', checked: panelOpen, run: () => { setPanelSmooth(true); setPanelOpen((open) => !open); } },
@@ -416,8 +419,8 @@ function App() {
       { label: 'Search chats…', key: 'Ctrl+F', run: () => setSearchOpen(true) },
       { label: 'Search in files…', key: 'Ctrl+Shift+F', disabled: !s.folder, run: () => { setFindAsked(Date.now()); setFilesOpen(true); } },
       { label: 'Files and editor', key: 'Ctrl+Shift+E', checked: filesOpen, disabled: !s.folder, run: toggleFiles },
-      ...(api.remote ? [] : [{ label: 'Browser', key: 'Ctrl+Shift+Q', checked: browserOpen, disabled: !s.chatId, run: toggleBrowser }]),
-      ...(api.remote ? [] : [{ label: 'Music', key: 'Ctrl+M', checked: musicOpen, run: () => musicNow.current() }]),
+      ...(!here ? [] : [{ label: 'Browser', key: 'Ctrl+Shift+Q', checked: browserOpen, disabled: !s.chatId, run: toggleBrowser }]),
+      ...(!here ? [] : [{ label: 'Music', key: 'Ctrl+M', checked: musicOpen, run: () => musicNow.current() }]),
       { label: 'Terminal', key: 'Ctrl+`', checked: filesShown && termOpen, disabled: !s.folder, run: () => { const showing = filesShown && termOpen; setFilesOpen(true); setTermOpen(!showing); } },
       { label: 'Changes…', key: 'Ctrl+D', run: () => setChangesOpen(true) },
       { label: 'Replay edits…', key: 'Ctrl+E', disabled: !s.edits, run: () => setReplayOpen(true) },
@@ -487,10 +490,10 @@ function App() {
   const queue = () => { if (!s.running || s.running.stopping || !text.trim() || images.length) return; api.queue(s.running.agent, withQuote(replyTo, text)); setText(''); setReplyTo(null); };
   return (
     <div className={`window${chatsOpen ? '' : ' chats-hidden'}${filesShown ? ' files-open' : ''}${browserShown ? ' browser-open' : ''}${musicOpen ? ' music-open' : ''}`}>
-    <MenuBar menus={menus} right={api.remote ? laptop : !musicOpen && <Pill now={nowPlaying} open={openMusic} />} />
+    <MenuBar menus={menus} right={<>{here && !musicOpen && <Pill now={nowPlaying} open={openMusic} />}{laptop}<Computers /></>} />
     <div className="layout">
     <Projects s={s} agent={agent} music={{ open: musicOpen, toggle: toggleMusic, close: () => setMusicOpen(false) }} openProfile={() => { setBoardOpen(false); setProfileOpen(true); }} toggleChats={() => { setChatsSmooth(true); setChatsOpen((open) => !open); }} />
-    <Sidebar s={s} open={chatsOpen} smooth={chatsSmooth} hide={() => { setChatsSmooth(true); setChatsOpen(false); }} boardOpen={boardOpen} toggleBoard={toggleBoard} search={() => setSearchOpen(true)} />
+    <Sidebar s={s} open={chatsOpen} smooth={chatsSmooth} hide={() => { setChatsSmooth(true); setChatsOpen(false); }} boardOpen={boardOpen} toggleBoard={toggleBoard} search={() => setSearchOpen(true)} toChat={() => setBrowserOpen(false)} />
     <div className="app">
       {s.damagedLocks && <div className="banner bad">A lock record is damaged, so sending is blocked: {s.damagedLocks.join(', ')}</div>}
       {s.folder && !s.trusted && <div className="banner"><span>Trust this folder before using an AI in it.</span><button onClick={api.trust}>Trust folder</button></div>}
@@ -566,9 +569,9 @@ function App() {
     <Panel s={s} open={panelOpen} smooth={panelSmooth} toggle={() => { setPanelSmooth(true); setPanelOpen((open) => !open); }} showChanges={() => setChangesOpen(true)} showReplay={() => setReplayOpen(true)} showFiles={toggleFiles} openGitHub={() => { setBoardOpen(false); setProfileTab('GitHub'); setProfileOpen(true); }} />
     {filesUsed === s.chatId && s.folder && <Editor key={`editor:${s.chatId}`} s={s} shown={filesShown} close={() => setFilesOpen(false)} term={termOpen} setTerm={setTermOpen} goto={goto?.chat === s.chatId ? goto : null} gone={() => setGoto(null)}
       findAsked={findAsked} findDone={() => setFindAsked(0)} />}
-    {!api.remote && browserUsed === s.chatId && <Browser key={`browser:${s.chatId}`} s={s} shown={browserShown} goto={pageGoto?.chat === s.chatId ? pageGoto : null} close={toggleBrowser} toChat={() => setBrowserOpen(false)}
+    {here && browserUsed === s.chatId && <Browser key={`browser:${s.chatId}`} s={s} shown={browserShown} goto={pageGoto?.chat === s.chatId ? pageGoto : null} close={toggleBrowser} chatsOpen={chatsOpen} toChat={() => setBrowserOpen(false)}
       toEditor={() => setFilesOpen(true)} toTerminal={() => { setFilesOpen(true); setTermOpen(true); }} />}
-    {musicOpen && !api.remote && <MusicPage now={nowPlaying} />}
+    {musicOpen && here && <MusicPage now={nowPlaying} />}
     </div>
     </div>
   );

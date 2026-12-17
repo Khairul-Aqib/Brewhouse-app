@@ -19,7 +19,7 @@ function useMenu(open, setOpen) {
   return box;
 }
 
-function ChatRow({ chat, active, busy }) {
+function ChatRow({ chat, active, busy, toChat }) {
   const [menu, setMenu] = useState(false);
   const row = useMenu(menu, setMenu);
   const [name, setName] = useState(null); // not null while renaming
@@ -29,7 +29,7 @@ function ChatRow({ chat, active, busy }) {
       {name !== null
         ? <input autoFocus value={name} maxLength={80} aria-label="Chat name" onChange={(e) => setName(e.target.value)} onBlur={() => finish(true)}
             onKeyDown={(e) => { if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); }} />
-        : <button className="open" title={chat.folder} disabled={busy && !active} onClick={() => { if (!active) api.openChat(chat.id); }}>
+        : <button className="open" title={chat.folder} disabled={busy && !active} onClick={() => { toChat?.(); if (!active) api.openChat(chat.id); }}>
             <span className="title">{chat.title}</span>
           </button>}
       <button className="more" aria-label={`Options for ${chat.title}`} aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>
@@ -88,7 +88,7 @@ function ProjectHeader({ s, project, folder, hide }) {
 }
 
 // The chats of the project picked on the left.
-export function Sidebar({ s, open, smooth, hide, boardOpen, toggleBoard, search }) {
+export function Sidebar({ s, open, smooth, hide, boardOpen, toggleBoard, search, toChat }) {
   const all = (s.chats ?? []).filter((c) => !c.archived);
   const archived = (s.chats ?? []).filter((c) => c.archived);
   const groups = [['Pinned', all.filter((c) => c.pinned)], ['Recents', all.filter((c) => !c.pinned)]];
@@ -96,19 +96,19 @@ export function Sidebar({ s, open, smooth, hide, boardOpen, toggleBoard, search 
   return (
     <aside className={[!open && 'closed', smooth && 'smooth'].filter(Boolean).join(' ') || undefined} inert={!open}>
       <ProjectHeader key={s.folder} s={s} project={project} folder={s.folder} hide={hide} />
-      <button className="new-chat" title="New chat (Ctrl+N)" onClick={api.newChat} disabled={!!s.running}><i aria-hidden="true">+</i>New chat</button>
+      <button className="new-chat" title="New chat (Ctrl+N)" onClick={() => { toChat?.(); api.newChat(); }} disabled={!!s.running}><i aria-hidden="true">+</i>New chat</button>
       <button className="search-link" title="Search chats (Ctrl+F)" onClick={search}><i aria-hidden="true">⌕</i>Search</button>
       <button className={boardOpen ? 'board-link on' : 'board-link'} title="Project board (Ctrl+G)" aria-pressed={boardOpen} onClick={toggleBoard}><i aria-hidden="true">▦</i><span className="grow">Board</span>{s.board.some((c) => c.stage !== 'done') && <em>{s.board.filter((c) => c.stage !== 'done').length} open</em>}</button>
       {groups.map(([label, chats]) => chats.length > 0 && (
         <section key={label}>
           <h2>{label}</h2>
-          <ul>{chats.map((c) => <ChatRow key={c.id} chat={c} active={c.id === s.chatId} busy={!!s.running} />)}</ul>
+          <ul>{chats.map((c) => <ChatRow key={c.id} chat={c} active={c.id === s.chatId} busy={!!s.running} toChat={toChat} />)}</ul>
         </section>
       ))}
       {archived.length > 0 && (
         <details className="archived">
           <summary>Archived ({archived.length})</summary>
-          <ul>{archived.map((c) => <ChatRow key={c.id} chat={c} active={c.id === s.chatId} busy={!!s.running} />)}</ul>
+          <ul>{archived.map((c) => <ChatRow key={c.id} chat={c} active={c.id === s.chatId} busy={!!s.running} toChat={toChat} />)}</ul>
         </details>
       )}
     </aside>

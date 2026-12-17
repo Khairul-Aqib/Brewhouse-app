@@ -15,14 +15,14 @@ export const REMOTE = new Set([
   'unlock', 'fresh-session', 'screen-history', 'terminal-input', 'terminal-resize', 'set-helpers', 'set-auto',
   'shell-open', 'shell-list', 'shell-input', 'shell-resize', 'shell-close',
   'files-list', 'files-read', 'files-write', 'files-stamp', 'files-committed', 'files-changed', 'files-all', 'files-search', 'power',
-  'release-status', 'browse', 'open-folder-at', 'git-info', 'git-projects', 'git-set', 'gh-accounts',
+  'release-status', 'update-status', 'browse', 'open-folder-at', 'git-info', 'git-projects', 'git-set', 'gh-accounts',
 ]);
 
 // These need the PC itself: its clipboard, its file windows, its sign-in windows, or the phone settings.
 // The browser's own script handles the ones it can, such as copying and opening a web page.
 export const LOCAL = new Set([
-  'copy', 'open-page', 'open-folder', 'choose-folder', 'choose-project-picture', 'open-path', 'add-account', 'sign-in',
-  'theme', 'update-ready', 'update-restart', 'update-status', 'update-check', 'update-notes', 'release-open', 'preview-file', 'music-show', 'music-bounds', 'music-hide', 'music-act', 'music-call', 'preview-still', 'preview-clear', 'preview-show', 'preview-bounds', 'preview-hide', 'preview-nav', 'preview-outside', 'preview-servers',
+  'copy', 'open-page', 'open-folder', 'choose-folder', 'choose-project-picture', 'remove-project', 'companion-list', 'companion-pair', 'companion-switch', 'open-path', 'add-account', 'sign-in',
+  'theme', 'update-ready', 'update-restart', 'update-check', 'update-notes', 'release-open', 'release-publish', 'release-cancel', 'preview-file', 'music-show', 'music-bounds', 'music-hide', 'music-act', 'music-call', 'preview-still', 'preview-clear', 'preview-show', 'preview-bounds', 'preview-hide', 'preview-nav', 'preview-outside', 'preview-servers',
   'phone-on', 'phone-code', 'phone-remove', 'startup', 'set-startup', 'gh-login', 'gh-logout',
   'entry-reveal', 'entry-open-with', 'entry-copy', 'entry-paste', 'entry-rename', 'entry-delete', 'entry-info',
   'entry-create', 'entry-move', 'entry-still-cut', 'entry-move-back', 'entry-restore',

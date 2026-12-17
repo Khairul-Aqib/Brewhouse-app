@@ -31,7 +31,7 @@ import { fileAction } from '../src/core/fileLinks.js';
 import { takeBoardBlocks } from '../src/core/boardNotes.js';
 import { Shells } from '../src/core/shells.js';
 import { serversUnder } from '../src/core/servers.js';
-import { previewAddress, previewBounds, previewKey, serverPorts } from '../src/core/preview.js';
+import { MAX_TABS, addTab, dropTab, previewAddress, previewBounds, previewKey, savedTabs, serverPorts, tabFor } from '../src/core/preview.js';
 import { REMOTE, LOCAL, bridgeSource, browseFolders, channelsOf, changedParts, deskState, messageOf, partsOf, revive } from '../src/core/desk.js';
 import vm from 'node:vm';
 import { arrange, moveRail, ungroup } from '../src/core/rail.js';
@@ -2563,4 +2563,254 @@ test('music: timed lyrics are used only from a version as long as the song', asy
   assert.deepEqual(await findLyrics(song, answer(null, [{ duration: 230, syncedLyrics: '[00:01.00] video cut', plainLyrics: 'words' }])), { lines: [], plain: 'words' });
   assert.equal((await findLyrics(song, answer(null, [{ duration: 230, syncedLyrics: '[00:01.00] no' }, { duration: 199, syncedLyrics: '[00:01.00] yes' }]))).lines[0].text, 'yes');
   await assert.rejects(findLyrics(song, async () => ({ status: 500, ok: false })));
+});
+
+test('deleting a project takes it out of Brewhouse, keeps its folder, and keeps its chats unless asked', async () => {
+  const { c: w } = setup({ App: Workspace });
+  const keep = temp();
+  const other = temp();
+  w.openFolder(other);
+  w.active.trust();
+  await w.active.send('claude', 'stay');
+  w.openFolder(keep);
+  w.active.trust();
+  await w.active.send('claude', 'hello');
+  const chat = w.active.project.id;
+  const id = w.state().projects.find((p) => p.folder === keep).id;
+  const has = () => w.state().projects.some((p) => p.id === id);
+  assert.equal(w.state().projects.find((p) => p.id === id).chatCount, 1);
+
+  await w.removeProject(id, false);
+  assert.ok(!has());
+  assert.equal(w.state().folder, other, 'another project is shown');
+  assert.ok(existsSync(keep));
+  assert.ok(!w.home().projects.some((p) => p.id === id), 'gone from the phone too');
+  assert.equal(w.project(id), null);
+  assert.ok(!setup({ App: Workspace, data: w.options.dataDir }).c.state().projects.some((p) => p.id === id), 'still gone after a restart');
+
+  w.openFolder(keep);
+  assert.ok(has());
+  assert.ok(w.state().chats.some((x) => x.id === chat), 'its chats come back');
+
+  await w.removeProject(id, true);
+  assert.ok(!has());
+  assert.ok(existsSync(keep));
+  w.openFolder(keep);
+  assert.ok(!w.state().chats.some((x) => !x.empty), 'its chats are gone for good');
+  assert.equal(w.active.project.chat.messages.length, 0);
+  assert.equal(w.state().projects.find((p) => p.folder === other).chatCount, 1, 'other projects keep theirs');
+});
+
+test('a project cannot be deleted while an AI is working in it', async () => {
+  const { c: w } = setup({ App: Workspace });
+  w.openFolder(temp());
+  const id = w.state().projects[0].id;
+  w.active.run = { agent: 'claude' };
+  await assert.rejects(w.removeProject(id, true), /still working/);
+  w.active.run = null;
+  assert.ok(w.state().projects.some((p) => p.id === id));
+});
+
+test('other computers are listed only when they answer as Brewhouse, at the address that answered', async () => {
+  const { findComputers } = await import('../src/core/companion.js');
+  const node = (HostName, ip, more = {}) => ({ HostName, DNSName: `${HostName.toLowerCase()}.tail1.ts.net.`, TailscaleIPs: [ip], OS: 'windows', Online: true, ...more });
+  const status = async () => ({
+    Self: node('DESKTOP-AB12', '100.64.0.1'),
+    Peer: { a: node('MSI', '100.64.0.2'), b: node('Office', '100.64.0.3'), c: node('Asleep', '100.64.0.4', { Online: false }), d: node('pixel', '100.64.0.5', { OS: 'android' }) },
+  });
+  const asked = [];
+  const ask = async (url) => {
+    asked.push(url);
+    if (url.startsWith('http://100.64.0.2:')) return { ok: true, json: async () => ({ id: '/desk' }) };
+    if (url.includes('100.64.0.3')) return { ok: true, json: async () => ({ name: 'something else' }) };
+    throw new Error('refused');
+  };
+  assert.deepEqual(await findComputers({ status, ask, port: 1234 }), [{ id: 'msi', label: 'MSI', url: 'http://100.64.0.2:1234' }]);
+  assert.ok(!asked.some((u) => /asleep|pixel|100\.64\.0\.[145]|desktop-ab12/i.test(u)), 'not itself, not one that is off, not a phone');
+  assert.deepEqual(await findComputers({ status: async () => { throw new Error('no tailscale'); } }), []);
+});
+
+test('paired computers are remembered, with the one last used', async () => {
+  const { Paired } = await import('../src/core/companion.js');
+  const dir = temp();
+  const p = new Paired(dir);
+  assert.equal(p.last, 'local');
+  assert.deepEqual(p.list([{ id: 'msi', label: 'Laptop', url: 'http://100.64.0.2:1' }]), [{ id: 'msi', label: 'Laptop', online: true, paired: false }]);
+  p.add({ id: 'msi', label: 'Laptop', url: 'http://100.64.0.2:1' });
+  p.use('msi');
+  const again = new Paired(dir);
+  assert.equal(again.last, 'msi');
+  assert.deepEqual(again.list([]), [{ id: 'msi', label: 'Laptop', online: false, paired: true }]);
+  writeFileSync(join(dir, 'companion.json'), '{ damaged');
+  assert.deepEqual(new Paired(dir).computers, []);
+});
+
+test('a phone paired for music gets the music and nothing else', async () => {
+  const music = { now: async () => ({ title: 'Universe' }), picture: async () => '', act: async () => {}, call: async () => 'found' };
+  const phone = await phoneSetup({ music, listComputers: async () => [] });
+  try {
+    phone.newCode();
+    const paired = await ask(phone, '/api/pair', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: phone.status().code, music: true }) });
+    assert.equal(paired.status, 200);
+    const cookie = /phone=[^;]+/.exec(JSON.stringify(paired))[0];
+    assert.equal(phone.status().devices[0].access, 'music');
+    const get = (path) => ask(phone, path, { headers: { cookie } });
+    const post = (path, body) => ask(phone, path, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
+    assert.equal(JSON.parse((await get('/api/me')).text).access, 'music');
+    assert.match((await get('/api/music')).text, /Universe/);
+    assert.equal((await get('/api/music/computers')).status, 200);
+    assert.equal((await post('/api/music', { op: 'toggle' })).status, 200);
+    for (const path of ['/api/home', '/api/project/abc', '/api/chat/abc', '/api/logo/abc', '/api/push-key', '/api/desk/events']) assert.equal((await get(path)).status, 403, path);
+    for (const path of ['/api/send', '/api/answer', '/api/stop', '/api/board', '/api/checkin', '/api/later', '/api/push', '/api/restart', '/api/desk/rpc']) assert.equal((await post(path, {})).status, 403, path);
+    assert.equal((await get('/dist/app.js')).status, 403);
+  } finally { phone.close(); }
+});
+
+test('another computer can be switched to only when Brewhouse answers there', async () => {
+  const { withReady } = await import('../src/core/phoneMusic.js');
+  const list = [{ here: true, online: true, url: 'a' }, { here: false, online: true, url: 'b' }, { here: false, online: true, url: 'c' }, { here: false, online: false, url: 'd' }];
+  const ask = async (url) => { if (url.startsWith('b/')) return { ok: true, json: async () => ({ id: '/desk' }) }; throw new Error('timeout'); };
+  assert.deepEqual((await withReady(list, ask)).map((c) => c.ready), [true, true, false, false]);
+});
+
+async function publishSetup(misbehave = () => null) {
+  const { Publisher, github } = await import('../src/core/publish.js');
+  const folder = temp();
+  mkdirSync(join(folder, 'release'));
+  writeFileSync(join(folder, 'package.json'), JSON.stringify({ build: { publish: [{ provider: 'github', owner: 'me', repo: 'app-releases' }] } }));
+  writeFileSync(join(folder, 'release', '.progress.json'), JSON.stringify({ state: 'done', stage: 'check', version: '1.2.3', previous: '1.2.2', startedAt: 1 }));
+  writeFileSync(join(folder, 'release', 'Brewhouse-Setup.exe'), Buffer.alloc(300000, 7));
+  writeFileSync(join(folder, 'release', 'Brewhouse-Setup.exe.blockmap'), 'blocks');
+  writeFileSync(join(folder, 'release', 'latest.yml'), 'version: 1.2.3\nsize: 300000\n');
+  const calls = [];
+  let release = null;
+  const server = (await import('node:http')).createServer((req, res) => {
+    const parts = [];
+    req.on('data', (d) => parts.push(d));
+    req.on('end', () => {
+      const body = Buffer.concat(parts);
+      const url = new URL(req.url, 'http://x');
+      const name = url.searchParams.get('name');
+      const what = name ? `upload ${name}` : `${req.method} ${url.pathname.replace('/repos/me/app-releases', '')}`;
+      calls.push(what);
+      assert.equal(req.headers.authorization, 'Bearer test-token');
+      const send = (status, value) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(value === undefined ? '' : JSON.stringify(value)); };
+      const json = !name && body.length ? JSON.parse(body) : null;
+      if (what === 'PATCH /releases/5') release = { ...release, draft: false };
+      const bad = misbehave(what, { res, send });
+      if (bad) return;
+      if (what === 'GET /releases') return send(200, release ? [release] : []);
+      if (what === 'POST /releases') { release = { id: 5, ...json }; return send(201, release); }
+      if (name) return send(201, { size: body.length });
+      if (what === 'DELETE /releases/5') { release = null; return send(204); }
+      return send(200, release);
+    });
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  const before = { ...github };
+  const at = `http://127.0.0.1:${server.address().port}`;
+  Object.assign(github, { api: at, uploads: at, accounts: async () => ['someone-else', 'me'], token: async () => 'test-token' });
+  const p = new Publisher();
+  return { p, folder, calls, github, release: () => release, set: (r) => { release = r; },
+    status: () => p.status(folder, releaseStatus(folder)),
+    close: () => { Object.assign(github, before); server.closeAllConnections(); server.close(); } };
+}
+
+test('publishing makes a draft, uploads latest.yml last, and only then goes public', async () => {
+  const t = await publishSetup();
+  try {
+    assert.equal(t.status().state, 'ready');
+    await t.p.publish(t.folder, 'My notes');
+    assert.deepEqual(t.calls, ['GET /releases', 'POST /releases', 'upload Brewhouse-Setup.exe.blockmap', 'upload Brewhouse-Setup.exe', 'upload latest.yml', 'PATCH /releases/5']);
+    assert.equal(t.release().draft, false);
+    assert.equal(t.release().body, 'My notes');
+    assert.equal(t.release().tag_name, 'v1.2.3');
+    assert.equal(t.status().state, 'published');
+    assert.ok(!JSON.stringify(t.status()).includes('test-token'));
+    const { Publisher } = await import('../src/core/publish.js');
+    assert.equal(new Publisher().status(t.folder, releaseStatus(t.folder)).state, 'published', 'remembered after a restart');
+  } finally { t.close(); }
+});
+
+test('a failed upload removes the draft and never goes public', async () => {
+  const t = await publishSetup((what, { send }) => what === 'upload Brewhouse-Setup.exe' && (send(500, {}), true));
+  try {
+    await t.p.publish(t.folder, '');
+    assert.equal(t.status().state, 'failed');
+    assert.ok(t.calls.includes('DELETE /releases/5'));
+    assert.ok(!t.calls.some((c) => c.startsWith('PATCH') || c === 'upload latest.yml'));
+  } finally { t.close(); }
+});
+
+test('cancelling during an upload removes the draft', async () => {
+  let t;
+  t = await publishSetup((what) => { if (what !== 'upload Brewhouse-Setup.exe') return false; t.p.cancel(t.folder); return true; });
+  try {
+    await t.p.publish(t.folder, '');
+    assert.equal(t.status().state, 'ready');
+    assert.equal(t.release(), null);
+  } finally { t.close(); }
+});
+
+test('if the answer to going public is lost, a release that did go public is not deleted', async () => {
+  const t = await publishSetup((what, { res }) => what === 'PATCH /releases/5' && (res.socket.destroy(), true));
+  try {
+    await t.p.publish(t.folder, '');
+    assert.equal(t.status().state, 'published');
+    assert.ok(!t.calls.includes('DELETE /releases/5'));
+  } finally { t.close(); }
+});
+
+test('a version that is already on GitHub is left alone, and so are files from another build', async () => {
+  const t = await publishSetup();
+  try {
+    t.set({ id: 9, tag_name: 'v1.2.3', draft: false });
+    await t.p.publish(t.folder, '');
+    assert.match(t.status().error, /already published/);
+    assert.deepEqual(t.calls, ['GET /releases']);
+    t.set(null);
+    writeFileSync(join(t.folder, 'release', 'latest.yml'), 'version: 1.2.2\nsize: 300000\n');
+    await t.p.publish(t.folder, '');
+    assert.match(t.status().error, /not the 1.2.3 build/);
+    assert.deepEqual(t.calls, ['GET /releases']);
+  } finally { t.close(); }
+});
+
+test('nothing is published for an account that is not signed in here', async () => {
+  const t = await publishSetup();
+  try {
+    t.github.accounts = async () => ['someone-else'];
+    await t.p.publish(t.folder, '');
+    assert.match(t.status().error, /not signed in/);
+    assert.deepEqual(t.calls, []);
+  } finally { t.close(); }
+});
+
+test('the browser keeps at least one tab, at most eight, and closing the front one picks its neighbour', () => {
+  let n = 0; const id = () => 't' + ++n;
+  let s = savedTabs(null, id, 'http://localhost:5173/');
+  assert.deepEqual(s, { tabs: [{ id: 't1', url: 'http://localhost:5173/', title: '' }], active: 't1' });
+  s = addTab(addTab(s, id), id);
+  assert.equal(s.active, 't3');
+  assert.equal(dropTab({ ...s, active: 't2' }, 't2', id).active, 't3');
+  assert.equal(dropTab(s, 't3', id).active, 't2');
+  assert.equal(dropTab(s, 't1', id).active, 't3');
+  assert.equal(dropTab(savedTabs(null, id), 't4', id).tabs.length, 1);
+  while (s.tabs.length < MAX_TABS) s = addTab(s, id);
+  assert.equal(addTab(s, id), s);
+  assert.equal(savedTabs({ tabs: [{ id: '../x' }, { id: 'ok', url: 5 }, { id: 'ok' }], active: 'gone' }, id).tabs.length, 1);
+});
+
+test('a clicked link reuses the tab that has it or an empty one, and otherwise opens a new tab', () => {
+  let n = 0; const id = () => 'n' + ++n;
+  const s = { tabs: [{ id: 'a', url: 'http://a/', title: '' }, { id: 'b', url: 'http://b/', title: '' }], active: 'a' };
+  assert.equal(tabFor(s, 'http://b/', id).active, 'b');
+  assert.equal(tabFor(s, 'http://c/', id).tabs.length, 3);
+  assert.equal(tabFor({ ...s, tabs: [...s.tabs, { id: 'e', url: '', title: '' }] }, 'http://c/', id).active, 'e');
+});
+
+test('Ctrl+T and Ctrl+W are the browser’s tab keys, and Ctrl+Shift+W still goes to the chat', () => {
+  assert.equal(previewKey({ key: 't', control: true }), 'newtab');
+  assert.equal(previewKey({ key: 'w', control: true }), 'closetab');
+  assert.equal(previewKey({ key: 'W', control: true, shift: true }), 'chat');
 });

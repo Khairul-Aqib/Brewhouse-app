@@ -82,3 +82,5 @@
 .m-computer svg { color: var(--accent); }
 .m-sheet .note { margin-top: 14px; text-align: left; }
 .m-toast { position: absolute; left: 50%; translate: -50% 0; bottom: calc(92px + env(safe-area-inset-bottom)); z-index: 8; max-width: 88%; width: max-content; padding: 9px 15px; border-radius: 999px; background: var(--deep); border: 1px solid var(--line); font-size: 13px; text-align: center; }
+
+.m-home { align-self: center; border: 0; background: transparent; padding: 4px 12px 8px; color: inherit; opacity: .7; font: inherit; font-size: 13px; }

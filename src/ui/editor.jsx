@@ -12,6 +12,10 @@ import { html } from '@codemirror/lang-html';
 import { json } from '@codemirror/lang-json';
 import { markdown } from '@codemirror/lang-markdown';
 import { python } from '@codemirror/lang-python';
+import { findBar } from './findBar.js';
+import { openedHere } from './openPage.js';
+import { ImageView, isImage } from './imageView.jsx';
+import { FileMenu } from './fileMenu.jsx';
 import { Shell } from './shell.jsx';
 import { confirmHere } from './dialog.jsx';
 import { FindFiles } from './findFiles.jsx';
@@ -20,6 +24,7 @@ import { movedPath } from '../core/movedPath.js';
 import { FileTree } from './fileTree.jsx';
 
 const api = window.relaydesk;
+const isHtml = (path) => !api.remote && /\.html?$/i.test(path ?? '');
 const STORE = 'editor';
 const lastTerm = new Map(); // folder -> the terminal tab you were on
 
@@ -59,7 +64,7 @@ function Code({ path, doc, before, onText, line, jumped }) {
       parent: host.current,
       state: EditorState.create({
         doc: doc.text,
-        extensions: [basicSetup, keymap.of([indentWithTab]), oneDark, language(path), EditorView.lineWrapping,
+        extensions: [basicSetup, findBar, keymap.of([indentWithTab]), oneDark, language(path), EditorView.lineWrapping,
           before === null ? [] : unifiedMergeView({ original: before, mergeControls: undoOnly, gutter: true }),
           EditorView.updateListener.of((u) => { if (u.docChanged) latest.current(u.state.doc.toString()); })],
       }),
@@ -97,10 +102,13 @@ export function Editor({ s, shown, close, name, term, setTerm, goto, gone, findA
   const [activeTerm, setActiveTerm] = useState(() => lastTerm.get(s.folder) ?? 1);
   const [tick, setTick] = useState(0); // reloads the file list
   const [note, setNote] = useState('');
+  const [about, setAbout] = useState(''); // the open picture's dimensions and size
+  const [menu, setMenu] = useState(null); // a tab's right-click menu: { x, y, path }
   const now = useRef({});
   now.current = { tabs, active, docs, stale };
   const doc = active ? docs[active] : null;
   const dirty = (path) => Boolean(docs[path]) && docs[path].text !== docs[path].saved;
+  const picture = isImage(active) && !dirty(active); // an SVG with text still unsaved from before stays as code
 
   useEffect(() => { writeStore(s.folder, tabs, active, docs); }, [s.folder, tabs, active, docs]);
   // The terminals keep running while you are in another project, so their tabs are asked for again.
@@ -129,9 +137,9 @@ export function Editor({ s, shown, close, name, term, setTerm, goto, gone, findA
     setTabs((t) => (t.includes(path) ? t : [...t, path]));
     setActive(path);
     setNote('');
-    if (!docs[path]) load(path);
+    if (!docs[path] && !isImage(path)) load(path);
   };
-  useEffect(() => { if (shown && active && !docs[active] && !errors[active]) load(active); }, [shown, active]);
+  useEffect(() => { if (shown && active && !isImage(active) && !docs[active] && !errors[active]) load(active); }, [shown, active]);
   useEffect(() => { if (findAsked) { find(); findDone(); } }, [findAsked]);
   // A file pressed in the chat.
   useEffect(() => {
@@ -151,19 +159,25 @@ export function Editor({ s, shown, close, name, term, setTerm, goto, gone, findA
     setStale(({ [path]: _, ...rest2 }) => rest2);
   };
 
-  // anyway: write over a newer version on disk.
-  const save = async (anyway) => {
-    const path = now.current.active;
+  // anyway: write over a newer version on disk. False when the text could not be saved.
+  const save = async (anyway, path = now.current.active) => {
     const d = now.current.docs[path];
-    if (!d || (d.text === d.saved && !anyway)) return;
+    if (!d || (d.text === d.saved && !anyway)) return true;
     const stamp = anyway ? await api.fileStamp(s.chatId, path) : d.stamp;
     const r = await api.writeFile(s.chatId, path, { text: d.text, stamp, crlf: d.crlf, bom: d.bom });
-    if (r.error) return setNote(r.error);
-    if (r.conflict) return setStale((x) => ({ ...x, [path]: true }));
+    if (r.error) { setNote(r.error); return false; }
+    if (r.conflict) { setStale((x) => ({ ...x, [path]: true })); return false; }
     setStale(({ [path]: _, ...x }) => x);
     setDocs((all) => ({ ...all, [path]: { ...all[path], saved: d.text, stamp: r.stamp } }));
     setNote('Saved');
     setTick((t) => t + 1);
+    return true;
+  };
+
+  // The browser part loads the file from disk, so unsaved text is saved first.
+  const preview = async (path) => {
+    if (!(await save(false, path))) return setActive(path);
+    openedHere({}, { file: `${s.folder}\\${path.replace(/\//g, '\\')}`, fresh: true });
   };
 
   // Follows the disk: an untouched file reloads by itself, and one with unsaved text only gets a warning.
@@ -172,7 +186,7 @@ export function Editor({ s, shown, close, name, term, setTerm, goto, gone, findA
     const check = async () => {
       const { active: path, docs: all } = now.current;
       const d = all[path];
-      if (!d) return;
+      if (!d || (isImage(path) && d.text === d.saved)) return;
       const stamp = await api.fileStamp(s.chatId, path);
       if (stamp === d.stamp) return;
       if (d.text !== d.saved || stamp === null) setStale((x) => (x[path] ? x : { ...x, [path]: true }));
@@ -300,16 +314,21 @@ export function Editor({ s, shown, close, name, term, setTerm, goto, gone, findA
             {tabs.map((path) => {
               const git = marks.files.get(path);
               return (
-                <span key={path} data-git={git?.mark} className={`tab${path === active ? ' on' : ''}${dirty(path) ? ' unsaved' : ''}`}>
+                <span key={path} onContextMenu={isHtml(path) ? (e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, path }); } : undefined} data-git={git?.mark} className={`tab${path === active ? ' on' : ''}${dirty(path) ? ' unsaved' : ''}`}>
                   <button title={git ? `${path}\n${git.note}` : path} onClick={() => { setActive(path); setNote(''); }}><i className="kind" aria-hidden="true" style={{ color: kindColour(path) }}>{kindOf(path)}</i><span className="name">{path.slice(path.lastIndexOf('/') + 1)}</span>{git && <em>{git.mark}</em>}</button>
                   <button className="shut" title={dirty(path) ? 'Not saved. Close' : 'Close'} aria-label={`Close ${path}`} onClick={() => shut(path)}><span className="x">✕</span><span className="mark">●</span></button>
                 </span>
               );
             })}
           </div>
-          <button aria-pressed={term} title="Terminal (Ctrl+1 to 6 open one, Ctrl+` hides)" onClick={() => setTerm(!term)}>Terminal</button>
-          <button aria-pressed={compare} disabled={!doc || !s.trusted} title={s.trusted ? 'Show what changed since the last commit (Ctrl+Tab)' : 'Trust this folder first'} onClick={() => { setNote(''); setCompare(!compare); }}>{compare ? 'Hide changes' : 'Show changes'}</button>
-          <button className="primary" disabled={!active || !dirty(active)} title="Save (Ctrl+S)" onClick={() => save()}>Save</button>
+          {isHtml(active) && !errors[active] && (
+            <button className="preview-icon" aria-label="Open in preview" title={dirty(active) ? 'Save and open in preview' : 'Open in preview'} onClick={() => preview(active)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></svg>
+            </button>
+          )}
+          <button className="term-icon" aria-pressed={term} aria-label="Terminal" title="Terminal (Ctrl+1 to 6 open one, Ctrl+` hides)" onClick={() => setTerm(!term)}>&gt;_</button>
+          {!picture && <><button aria-pressed={compare} disabled={!doc || !s.trusted} title={s.trusted ? 'Show what changed since the last commit (Ctrl+Tab)' : 'Trust this folder first'} onClick={() => { setNote(''); setCompare(!compare); }}>{compare ? 'Hide changes' : 'Show changes'}</button>
+          <button className="primary" disabled={!active || !dirty(active)} title="Save (Ctrl+S)" onClick={() => save()}>Save</button></>}
         </div>
         {stale[active] && (
           <div className="banner bad">
@@ -319,13 +338,15 @@ export function Editor({ s, shown, close, name, term, setTerm, goto, gone, findA
           </div>
         )}
         {!active ? <p className="empty muted">Pick a file on the left.</p>
+          : picture ? <ImageView key={active} chatId={s.chatId} folder={s.folder} path={active} shown={shown} about={setAbout} />
           : errors[active] ? <p className="empty muted">{errors[active]}</p>
           : doc && <Code key={active} path={active} doc={doc} before={compare && before.path === active ? before.text : null}
               line={jump?.path === active ? jump.line : null} jumped={() => setJump(null)}
               onText={(text) => { setNote(''); setDocs((d) => ({ ...d, [active]: { ...d[active], text } })); }} />}
         {shown && term && terms && <Shell chatId={s.chatId} terms={terms} active={activeTerm} setActive={setActiveTerm} add={addTerm} end={endTerm} close={() => setTerm(false)} />}
-        <div className="status"><span>{note || active || ''}</span><span>{doc ? (dirty(active) ? 'Not saved · Ctrl+S' : 'Ctrl+F finds in the file') : ''}</span></div>
+        <div className="status"><span>{note || active || ''}</span><span>{picture ? about : doc ? (dirty(active) ? 'Not saved · Ctrl+S' : 'Ctrl+F finds in the file') : ''}</span></div>
       </section>
+      {menu && <FileMenu at={menu} items={[['Open in preview', () => preview(menu.path)]]} close={() => setMenu(null)} />}
     </div>
   );
 }

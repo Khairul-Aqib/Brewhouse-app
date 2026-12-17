@@ -1,7 +1,9 @@
+import { here } from './here.js';
 import { userPicture, useTheme } from './theme.js';
 // Every project as its picture, down the far left. Drag to reorder; drop one onto another to group them.
 // A dot says which one is working or waiting for you.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { arrange, moveRail, ungroup } from '../core/rail.js';
 import { AI, STATUS } from './labels.js';
 import { ProjectBadge } from './sidebar.jsx';
@@ -15,7 +17,7 @@ const EASE = 'cubic-bezier(0.23, 1, 0.32, 1)';
 const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // The right-click menu: the same moves without dragging.
-function RailMenu({ menu, items, save, close }) {
+function RailMenu({ menu, items, save, close, project, remove }) {
   const group = items.find((item) => item.id === menu.id);
   const [name, setName] = useState(group?.name ?? '');
   const box = useRef(null);
@@ -32,7 +34,7 @@ function RailMenu({ menu, items, save, close }) {
   const run = (next) => () => { save(next()); close(); };
   const rename = () => save(items.map((item) => (item.id === menu.id ? { ...item, name } : item)));
   return (
-    <div className="menu rail-menu" ref={box} style={{ left: menu.x, top: Math.min(menu.y, window.innerHeight - 190) }}>
+    <div className="menu rail-menu" ref={box} style={{ left: menu.x, top: Math.min(menu.y, window.innerHeight - 240) }}>
       {group && <input aria-label="Group name" placeholder="Group name" maxLength={30} value={name} onChange={(e) => setName(e.target.value)} onBlur={rename}
         onKeyDown={(e) => { if (e.key === 'Enter') { rename(); close(); } }} />}
       <button disabled={at <= 0} onClick={run(() => moveRail(items, menu.id, beside[at - 1], 'before'))}>Move up</button>
@@ -40,8 +42,45 @@ function RailMenu({ menu, items, save, close }) {
       {group && <button onClick={run(() => ungroup(items, menu.id))}>Ungroup</button>}
       {!group && parent && <button onClick={run(() => moveRail(items, menu.id, parent.id, 'after'))}>Remove from group</button>}
       {!group && !parent && <button onClick={run(() => items.map((item) => (item === menu.id ? { id: newId(), name: '', open: true, projects: [item] } : item)))}>Put in a new group</button>}
+      {project && !api.remote && <>
+        <hr />
+        <button className="danger-item" disabled={project.status === 'working' || project.status === 'needs'}
+          title={project.status === 'working' || project.status === 'needs' ? 'An AI is still working in this project' : undefined}
+          onClick={() => { remove(project); close(); }}>Delete project…</button>
+      </>}
     </div>
   );
+}
+
+// Asks before a project is taken out of Brewhouse. Its chats only go too if the box is ticked.
+function DeleteProject({ project, close }) {
+  const [chats, setChats] = useState(false);
+  const cancel = useRef(null);
+  useEffect(() => {
+    cancel.current.focus();
+    const key = (e) => { if (e.key === 'Escape') close(); };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+  const n = project.chatCount;
+  return createPortal(
+    <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
+      <div className="dialog delete-project" role="dialog" aria-modal="true" aria-label={`Delete ${project.name}?`}>
+        <h2>Delete {project.name}?</h2>
+        <p>It will be removed from Brewhouse. The folder and files on your PC are not touched.</p>
+        {n > 0 && (
+          <label className={chats ? 'delete-chats on' : 'delete-chats'}>
+            <input type="checkbox" checked={chats} onChange={(e) => setChats(e.target.checked)} />
+            <span>Also delete its {n === 1 ? 'chat' : `${n} chats`}
+              <small>{chats ? "This can't be undone" : `Left off, ${n === 1 ? 'it comes' : 'they come'} back if you open the folder again`}</small></span>
+          </label>
+        )}
+        <div className="delete-buttons">
+          <button type="button" ref={cancel} onClick={close}>Cancel</button>
+          <button type="button" className="go" onClick={() => { close(); api.removeProject(project.id, chats); }}>{chats ? 'Delete project and chats' : 'Delete project'}</button>
+        </div>
+      </div>
+    </div>, document.body);
 }
 
 export function Projects({ s, agent, openProfile, toggleChats, music }) {
@@ -49,6 +88,7 @@ export function Projects({ s, agent, openProfile, toggleChats, music }) {
   const who = account ? `Your profile · ${account.name} · ${AI[agent]} · ${account.label}` : 'Your profile';
   const here = s.folder?.toLowerCase();
   const [menu, setMenu] = useState(null);
+  const [removing, setRemoving] = useState(null);
   const drag = useRef(null);
   useEffect(() => () => drag.current?.(), []);
   // New projects follow the arranged ones, by name.
@@ -144,10 +184,11 @@ export function Projects({ s, agent, openProfile, toggleChats, music }) {
   return (
     <nav className="projects" aria-label="Projects" onClickCapture={(e) => { if (music?.open && !e.target.closest('[data-music]')) music.close(); }}>
       <div className="projects-list">{items.map((item) => (typeof item === 'string' ? project(item) : group(item)))}</div>
-      {menu && <RailMenu key={menu.id} menu={menu} items={items} save={save} close={() => setMenu(null)} />}
+      {menu && <RailMenu key={menu.id} menu={menu} items={items} save={save} close={() => setMenu(null)} project={found.get(menu.id)} remove={setRemoving} />}
+      {removing && <DeleteProject project={removing} close={() => setRemoving(null)} />}
       <button className="project add" title="Open folder (Ctrl+O)" aria-label="Open folder" onClick={api.chooseFolder}>+</button>
       <button className="project add" title="Quick chat (Ctrl+Q)" aria-label="Quick chat" onClick={api.quickChat}>☕</button>
-      {music && !api.remote && <button data-music className={music.open ? 'project add music-tile on' : 'project add music-tile'} title="Music · Ctrl+M" aria-label="Music" aria-pressed={music.open} onClick={music.toggle}>♫</button>}
+      {music && here && <button data-music className={music.open ? 'project add music-tile on' : 'project add music-tile'} title="Music · Ctrl+M" aria-label="Music" aria-pressed={music.open} onClick={music.toggle}>♫</button>}
       <button className="project me" title={who} aria-label={who} onClick={openProfile}><img src={userPicture()} alt="" /></button>
     </nav>
   );
