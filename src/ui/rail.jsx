@@ -13,8 +13,26 @@ const api = window.relaydesk;
 const URGENT = ['needs', 'failed', 'working', 'done'];
 const newId = () => `g${crypto.randomUUID()}`;
 const CLOSED = { height: '42px', paddingTop: '0px', paddingBottom: '0px', overflow: 'hidden' }; // a group folded to its one button
+const RING = 'brewhouse-rail-ring';
 const EASE = 'cubic-bezier(0.23, 1, 0.32, 1)';
 const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// The first click opens at once. Clicks that follow within the pause are not all opened one after the other:
+// only the last of them is, when the pause is over. Opening a project is a lot of work for the app and the window.
+const PAUSE = 150;
+let pausing = false;
+let waiting = null;
+function openProject(id) {
+  if (pausing) { waiting = id; return; }
+  api.openProject(id);
+  pausing = true;
+  setTimeout(() => {
+    pausing = false;
+    const next = waiting;
+    waiting = null;
+    if (next) openProject(next);
+  }, PAUSE);
+}
 
 // The right-click menu: the same moves without dragging.
 function RailMenu({ menu, items, save, close, project, remove }) {
@@ -106,7 +124,7 @@ export function Projects({ s, agent, openProfile, toggleChats, music }) {
       const p = found.get(order[Number(e.key) - 1]);
       if (!p) return;
       e.preventDefault();
-      if (!p.missing && p.folder.toLowerCase() !== here) api.openProject(p.id);
+      if (!p.missing && p.folder.toLowerCase() !== here) openProject(p.id);
     };
     window.addEventListener('keydown', press);
     return () => window.removeEventListener('keydown', press);
@@ -136,6 +154,40 @@ export function Projects({ s, agent, openProfile, toggleChats, music }) {
     }
     wasOpen.current = new Map(groups.map((g) => [g.id, g.open]));
   });
+  // The white ring is its own element, so it slides from the old project to the new one instead of jumping.
+  // It starts from where it is drawn right now, so a second click mid-slide carries on smoothly.
+  // Opening a project can draw once with none selected. The ring waits where it was instead of hiding at once,
+  // so it still slides from the old project.
+  const ring = useRef(null);
+  const hiding = useRef(0);
+  useEffect(() => () => clearTimeout(hiding.current), []);
+  useLayoutEffect(() => {
+    const el = ring.current;
+    const target = el?.parentElement.querySelector('button.project.on');
+    if (!el) return;
+    clearTimeout(hiding.current);
+    if (!target) { hiding.current = setTimeout(() => { el.style.opacity = '0'; }, 400); return; }
+    const left = target.offsetLeft, top = target.offsetTop;
+    // Every other draw leaves the ring alone: starting over would cancel a slide that is only just under way.
+    if (el.style.opacity === '1' && el.style.left === `${left}px` && el.style.top === `${top}px`) return;
+    // Where the ring was drawn is kept for a moment outside this component too, so that the slide still
+    // happens if the rail is drawn afresh as the project opens.
+    const shown = el.style.opacity === '1';
+    const from = shown ? el.getBoundingClientRect() : null;
+    let saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem(RING)); } catch { /* none kept */ }
+    el.style.left = `${left}px`;
+    el.style.top = `${top}px`;
+    el.style.opacity = '1';
+    try { sessionStorage.setItem(RING, JSON.stringify({ left, top, at: Date.now() })); } catch { /* not kept */ }
+    for (const running of el.getAnimations()) running.cancel();
+    let dx = 0, dy = 0;
+    if (from) {
+      const to = el.getBoundingClientRect();
+      dx = from.left - to.left; dy = from.top - to.top;
+    } else if (saved && Date.now() - saved.at < 3000) { dx = saved.left - left; dy = saved.top - top; }
+    if ((dx || dy) && !still()) el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 260, easing: EASE });
+  });
   // Closing folds first and then saves, as the projects inside are gone once it is saved.
   const toggle = async (g) => {
     const box = boxes.current.get(g.id);
@@ -154,7 +206,7 @@ export function Projects({ s, agent, openProfile, toggleChats, music }) {
     const title = [p.name, p.missing ? 'Folder not found' : STATUS[p.status], n <= 9 && `Ctrl+${n}`].filter(Boolean).join(' · ');
     return (
       <button key={p.id} data-rail={p.id} data-grouped={inGroup || undefined} className={on ? 'project on' : 'project'} title={title} aria-label={title} aria-current={on || undefined}
-        aria-disabled={p.missing || undefined} onPointerDown={lift(p.id)} onContextMenu={openMenu(p.id)} onClick={() => { if (!p.missing) (on ? toggleChats() : api.openProject(p.id)); }}>
+        aria-disabled={p.missing || undefined} onPointerDown={lift(p.id)} onContextMenu={openMenu(p.id)} onClick={() => { if (!p.missing) (on ? toggleChats() : openProject(p.id)); }}>
         <ProjectBadge project={p} name={p.name} />
         {p.status && <i className={`project-dot ${p.status}`} />}
       </button>
@@ -183,7 +235,10 @@ export function Projects({ s, agent, openProfile, toggleChats, music }) {
   useTheme();
   return (
     <nav className="projects" aria-label="Projects" onClickCapture={(e) => { if (music?.open && !e.target.closest('[data-music]')) music.close(); }}>
-      <div className="projects-list">{items.map((item) => (typeof item === 'string' ? project(item) : group(item)))}</div>
+      <div className="projects-list">
+        {items.map((item) => (typeof item === 'string' ? project(item) : group(item)))}
+        <i className="rail-ring" ref={ring} aria-hidden="true" />
+      </div>
       {menu && <RailMenu key={menu.id} menu={menu} items={items} save={save} close={() => setMenu(null)} project={found.get(menu.id)} remove={setRemoving} />}
       {removing && <DeleteProject project={removing} close={() => setRemoving(null)} />}
       <button className="project add" title="Open folder (Ctrl+O)" aria-label="Open folder" onClick={api.chooseFolder}>+</button>

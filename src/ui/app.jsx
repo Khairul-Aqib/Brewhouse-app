@@ -23,6 +23,7 @@ import { Message } from './message.jsx';
 import { Steps, Working, Background } from './steps.jsx';
 import { Release } from './release.jsx';
 import { UpdateReady } from './update.jsx';
+import { CrashBoundary, ExitNote } from './crash.jsx';
 import { useTheme, userPicture } from './theme.js';
 import { Sidebar } from './sidebar.jsx';
 import { Projects } from './rail.jsx';
@@ -124,7 +125,8 @@ function App() {
   useEffect(() => { if (atEnd.current) end.current?.scrollIntoView(); }, [s?.messages.length, s?.activity.length, Boolean(s?.running), Boolean(s?.background), outgoing]);
   // A chat opens at its newest message, and as it already is: what was there before does not animate in again.
   useLayoutEffect(() => {
-    for (const a of document.getAnimations()) if (a.effect.getComputedTiming().endTime !== Infinity) a.finish();
+    // The rail's ring is left to slide to the new project.
+    for (const a of document.getAnimations()) if (a.effect.getComputedTiming().endTime !== Infinity && !a.effect.target?.closest?.('.rail-ring')) a.finish();
     atEnd.current = true;
     toEnd();
   }, [s?.chatId]);
@@ -371,6 +373,7 @@ function App() {
     return (
       <div className="window">
         <MenuBar menus={[fileMenu, viewMenu]} right={<>{here && <Pill now={nowPlaying} />}{laptop}<Computers /></>} />
+        <ExitNote />
         <ProjectPicker s={s} />
         {mine && (
           <div className="home-account">
@@ -511,6 +514,7 @@ function App() {
   return (
     <div className={`window${chatsOpen ? '' : ' chats-hidden'}${filesShown ? ' files-open' : ''}${browserShown ? ' browser-open' : ''}${musicOpen ? ' music-open' : ''}`}>
     <MenuBar menus={menus} right={<>{here && !musicOpen && <Pill now={nowPlaying} open={openMusic} />}{laptop}<Computers /></>} />
+    <ExitNote />
     <div className="layout">
     <Projects s={s} agent={agent} music={{ open: musicOpen, toggle: toggleMusic, close: () => setMusicOpen(false) }} openProfile={() => { setBoardOpen(false); setProfileOpen(true); }} toggleChats={() => { setChatsSmooth(true); setChatsOpen((open) => !open); }} />
     <Sidebar s={s} open={chatsOpen} smooth={chatsSmooth} hide={() => { setChatsSmooth(true); setChatsOpen(false); }} boardOpen={boardOpen} toggleBoard={toggleBoard} search={() => setSearchOpen(true)} toChat={() => setBrowserOpen(false)} />
@@ -598,4 +602,4 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')).render(<><App /><UpdateReady /><Questions /></>);
+createRoot(document.getElementById('root')).render(<CrashBoundary><App /><UpdateReady /><Questions /></CrashBoundary>);

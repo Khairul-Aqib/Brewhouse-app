@@ -2999,3 +2999,53 @@ test('discord: off by default; on, it shows the song and clears it on pause; off
     assert.equal(again.on, false);
   } finally { d.stop(); server.close(); }
 });
+
+test('release notes: published versions only, newest first, with a summary from the bold headings', async () => {
+  const { cleanReleases, summaryOf } = await import('../src/core/releaseNotes.js');
+  const found = cleanReleases([
+    { tag_name: 'v0.5.9', published_at: '2026-12-17T16:14:21Z', body: 'nine' }, { tag_name: 'v0.5.10', published_at: '2026-12-18T10:00:00Z', body: null },
+    { tag_name: '0.5.1', published_at: '2026-12-16T06:14:21Z', body: 'one' }, { tag_name: 'v0.6.0', draft: true }, { tag_name: 'v0.7.0', prerelease: true }, { tag_name: 'nightly' },
+  ]);
+  assert.deepEqual(found.map((r) => r.version), ['0.5.10', '0.5.9', '0.5.1']);
+  assert.equal(found[0].body, '');
+  assert.deepEqual(cleanReleases({ message: 'rate limited' }), []);
+  assert.equal(summaryOf('## Fixed\n- **Zoom in.** text\n- **Themes.** more\n- **A third:** x\n- **A fourth.** y'), 'Zoom in, Themes, A third');
+  assert.equal(summaryOf('## Intro\n\nThe first release.'), 'The first release.');
+  assert.equal(summaryOf(''), '');
+});
+
+test('release notes: the last answer is kept for when GitHub cannot be reached', async () => {
+  const { ReleaseNotes } = await import('../src/core/releaseNotes.js');
+  let saved = null;
+  const io = { read: () => { if (saved === null) throw new Error('none'); return saved; }, write: (t) => { saved = t; } };
+  let calls = 0;
+  const online = new ReleaseNotes({ ...io, get: async () => { calls++; return { ok: true, json: async () => [{ tag_name: 'v1.2.3', published_at: '2026-01-01T00:00:00Z', body: 'hi' }] }; } });
+  assert.equal((await online.list())[0].body, 'hi');
+  await online.list();
+  assert.equal(calls, 1, 'not asked again within five minutes');
+  for (const get of [async () => { throw new Error('offline'); }, async () => ({ ok: false, status: 403 })]) {
+    assert.deepEqual(await new ReleaseNotes({ ...io, get }).list(), [{ version: '1.2.3', date: Date.parse('2026-01-01T00:00:00Z'), body: 'hi' }]);
+  }
+  saved = null;
+  assert.deepEqual(await new ReleaseNotes({ ...io, get: async () => { throw new Error('offline'); } }).list(), []);
+});
+
+test('a run that was not ended on purpose is found at the next start', async () => {
+  const { startRun, beat, endRun, logTail } = await import('../src/core/lastExit.js');
+  const dir = temp();
+  assert.equal(startRun(dir, 1000), null); // the first start: nothing before it
+  beat(dir, 2000);
+  assert.equal(startRun(dir, 3000), 2000); // cut off: last seen alive at 2000
+  endRun(dir);
+  assert.equal(startRun(dir, 4000), null); // ended on purpose
+  writeFileSync(join(dir, 'running.json'), 'not json');
+  assert.equal(startRun(dir, 5000), null); // a damaged file claims nothing
+});
+
+test('the end of crash.log is read for the details', async () => {
+  const { logTail } = await import('../src/core/lastExit.js');
+  const dir = temp();
+  assert.deepEqual(logTail(dir), []);
+  writeFileSync(join(dir, 'crash.log'), Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join('\n') + '\n');
+  assert.deepEqual(logTail(dir, 3), ['line 10', 'line 11', 'line 12']);
+});

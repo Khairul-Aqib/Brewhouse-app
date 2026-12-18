@@ -3,7 +3,8 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { app, BrowserWindow, ipcMain, dialog, Menu, Tray, shell, clipboard, Notification, powerSaveBlocker, powerMonitor } from 'electron';
 import { basename, join } from 'node:path';
-import { watch, statSync, readFileSync, writeFileSync } from 'node:fs';
+import { watch, statSync, readFileSync, writeFileSync, appendFileSync, existsSync } from 'node:fs';
+import { startRun, beat, endRun, logTail } from '../core/lastExit.js';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { fileMarks } from '../core/changes.js';
@@ -31,12 +32,14 @@ import { zoomFactor } from '../core/zoom.js';
 import { TraySettings, hidesOnClose, trayItems } from '../core/tray.js';
 import { OutsideFiles } from '../core/outsideFiles.js';
 import { DiscordPresence } from '../core/discord.js';
+import { ReleaseNotes } from '../core/releaseNotes.js';
 import { createEntry, entryInfo, moveBack, moveEntries, pasteEntries, placeIn, renameEntry } from '../core/fileActions.js';
 import { restoreFromBin } from '../core/recycleBin.js';
 import { clearClipboard, readClipboardFiles, writeClipboardFiles } from '../core/clipboardFiles.js';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const PAGE = pathToFileURL(join(root, 'src/ui/index.html')).href;
+const CRASH = pathToFileURL(join(root, 'src/ui/crash.html')).href; // shown in place of the window when its process stops
 let win = null;
 let companion = null; // working on another of your computers, from this one
 let workspace; // every open project; workspace.active is the one on screen
@@ -45,9 +48,13 @@ let exiting = false; // Exit or Quit was chosen, or Windows is shutting down: cl
 let tray = null;
 let traySettings = null;
 let discord = null;
+let releaseNotes = null;
 let outside = null; // text files Windows handed to Brewhouse from outside a project
 let restarting = false;
 let closing = false;
+let crashed = false; // the window's process stopped and the error card is showing
+let lastExit = null; // { at, lines } when Brewhouse was cut off last time and has not said so yet
+let runDir = null; // set once this run is marked, so only that run marks its own end
 let phone; // your own phone, over Tailscale
 let updates = null; // new versions of the installed app
 let updating = false; // Restart was pressed on the update: install it once Brewhouse has closed
@@ -182,9 +189,20 @@ app.setName('Brewhouse');
 app.setPath('userData', join(app.getPath('appData'), 'relaydesk'));
 if (process.platform === 'win32') app.setAppUserModelId('Brewhouse.Desktop');
 
+// Why a window or helper process went away (out of memory, killed, crashed), for when Brewhouse restarts or
+// goes blank and nothing else says why. One line each in crash.log in the data folder.
+function noteExit(what, details) {
+  try {
+    const file = join(app.getPath('userData'), 'crash.log');
+    if (existsSync(file) && statSync(file).size > 200_000) return;
+    appendFileSync(file, `${new Date().toISOString()} ${what} ${JSON.stringify(details)}\n`);
+  } catch { /* a log that cannot be written is not worth a second problem */ }
+}
+
 // Only one copy of the app may run, so one lock manager owns all locks.
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
+  app.on('child-process-gone', (_event, details) => noteExit(`${details.type} process gone`, details));
   app.on('second-instance', (_event, argv, cwd) => {
     if (outside?.handed(argv.slice(1), cwd)) {
       companion?.showLocal(); // the file is on this computer
@@ -199,6 +217,10 @@ else {
 function start() {
   if (process.platform !== 'win32') throw new Error('This first version runs on Windows only.');
   const dataDir = app.getPath('userData');
+  const cutOff = startRun(dataDir);
+  if (cutOff) lastExit = { at: cutOff, lines: logTail(dataDir) };
+  runDir = dataDir;
+  setInterval(() => beat(dataDir), 30000).unref();
   const helper = buildHelper(join(root, 'src/core/jobrun.cs'), join(dataDir, 'helper'));
   workspace = new Workspace({
     dataDir,
@@ -225,6 +247,8 @@ function start() {
   traySettings = new TraySettings(dataDir);
   syncTray();
   outside = new OutsideFiles(dataDir);
+  const notesFile = join(dataDir, 'release-notes.json');
+  releaseNotes = new ReleaseNotes({ read: () => readFileSync(notesFile, 'utf8'), write: (text) => writeFileSync(notesFile, text) });
   discord = new DiscordPresence({ dir: dataDir, read: () => music.listening() });
   const startedWithFile = outside.handed(process.argv.slice(1), process.cwd()) > 0;
   companion = new Companion({ dir: dataDir, root, hideInstead, local: () => win, windowOptions, music, previews: hostPreviews, updates: {
@@ -244,7 +268,7 @@ function start() {
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.on('close', (e) => {
-    if (quitting) return;
+    if (quitting || crashed) return; // the error card cannot answer a question about closing
     if (hideInstead(win)) return e.preventDefault();
     const roots = shells.roots();
     if (!workspace.running && !roots.length) return;
@@ -280,7 +304,16 @@ function start() {
   });
   // A window that reloads or stops working cannot answer, so its questions count as cancelled.
   win.webContents.on('did-start-loading', cancelQuestions);
-  win.webContents.on('render-process-gone', () => { cancelQuestions(); quitting = true; });
+  // The window's process stopped. An error card takes its place, with a button to bring the window back.
+  win.webContents.on('render-process-gone', (_event, details) => {
+    noteExit('window process gone', details);
+    cancelQuestions();
+    crashed = true;
+    const info = { reason: details.reason, exitCode: details.exitCode, at: Date.now(), version: app.getVersion(), electron: process.versions.electron, lines: logTail(app.getPath('userData')) };
+    win.loadURL(CRASH + '#' + encodeURIComponent(JSON.stringify(info)));
+  });
+  win.on('unresponsive', () => noteExit('window not responding', {}));
+  win.on('responsive', () => noteExit('window responding again', {}));
   win.on('focus', () => win.flashFrame(false));
   win.on('query-session-end', () => { exiting = true; }); // Windows is shutting down or signing you out
   win.maximize(); // fills the screen; the title bar and taskbar stay
@@ -395,6 +428,15 @@ function registerIpc() {
     questions.delete(id);
     answer?.(response === 1 ? 1 : 0);
   });
+  // Both are answered to the error card as well, which is a page of its own.
+  ipcMain.handle('reload-window', (event) => {
+    const from = event.senderFrame?.url ?? '';
+    if (from !== PAGE && !from.startsWith(CRASH)) throw new Error('Unknown sender.');
+    crashed = false;
+    win.loadURL(PAGE);
+  });
+  fromPage('last-exit', () => lastExit);
+  fromPage('dismiss-last-exit', () => { lastExit = null; });
   fromPage('copy', (text) => { if (typeof text === 'string' && text.length <= 200000) clipboard.writeText(text); });
   fromPage('search', (query) => workspace.active.search(String(query)));
   handle('open-hit', (chatId) => workspace.openHit(String(chatId)));
@@ -522,7 +564,7 @@ function registerIpc() {
   fromPage('update-ready', () => updates?.ready() ?? '');
   fromPage('update-status', () => updates?.status() ?? null);
   fromPage('update-check', () => { updates?.check(); });
-  fromPage('update-notes', () => { shell.openExternal(`https://github.com/Khairul-Aqib/Brewhouse-releases/releases/tag/v${app.getVersion()}`); });
+  fromPage('update-history', () => releaseNotes.list());
   // An ordinary close, with its question about a running AI or server. The installer starts only if that goes ahead.
   fromPage('update-restart', () => { if (!updates?.ready()) return; updating = true; win.close(); });
   fromPage('files-stamp', inProject((p, path) => fileStamp(p.folder, String(path))));
@@ -744,6 +786,7 @@ function registerIpc() {
 }
 
 app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => { if (runDir) endRun(runDir); });
 app.on('will-quit', () => { shells.closeAll(); previews.closeAll(); hostPreviews.closeAll(); music.close(); pages.closeAll(); });
 app.on('will-quit', () => { if (updating) updates.install(); });
 // Restart is an ordinary close, with its question about a running AI, followed by a new start.

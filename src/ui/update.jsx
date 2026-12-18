@@ -2,6 +2,7 @@
 // start. Closing Brewhouse does not install it.
 import { useEffect, useState } from 'react';
 import { Character } from './characters.jsx';
+import { ReleaseNotes } from './releaseNotes.jsx';
 
 const api = window.relaydesk;
 
@@ -40,7 +41,7 @@ export function Updates() {
   const [mood, title, sub, button] = shown;
   return (
     <>
-      <section className="update-card">
+      <section className={`update-card state-${u.state}`}>
         <Character who="claude" mood={mood} />
         <div className="update-words" role="status">
           <b>{title}</b>
@@ -50,7 +51,7 @@ export function Updates() {
         {button}
       </section>
       {u.state !== 'source' && <p className="muted update-how">Brewhouse also checks by itself when it opens and every 4 hours.</p>}
-      <p className="update-how"><button className="link" onClick={() => api.updateNotes()}>What’s new in this version ↗</button></p>
+      <ReleaseNotes installed={u.version} />
     </>
   );
 }

@@ -357,6 +357,7 @@ export class Workspace {
   }
 
   changed() {
+    if (this.holding) return; // go() sends one when it is done
     this.watch(); // before state(), which counts the project on screen as looked at
     this.notify(this.state());
   }
@@ -407,13 +408,20 @@ export class Workspace {
       return true;
     }
     const next = busy(this.active) ? this.make() : this.active;
-    try { open(next); }
-    catch (e) {
-      if (next !== this.active) next.dispose();
-      throw e;
+    // The project announces itself as it opens. One message after the switch says it all, and every message
+    // is a full state for the window and the phone to draw.
+    this.holding = true;
+    try {
+      try { open(next); }
+      catch (e) {
+        if (next !== this.active) next.dispose();
+        throw e;
+      }
+      this.activate(next);
+    } finally {
+      this.holding = false;
+      this.changed();
     }
-    this.activate(next);
-    this.changed();
     return false;
   }
 

@@ -36,31 +36,42 @@ function HowTo() {
   );
 }
 
+// The keys of a shortcut are separated by spaces, and each is drawn as its own keycap.
 const KEYS = [
-  [
-    ['Chat', [['Go to chat', 'Ctrl Shift W'], ['Type a message', 'Ctrl T'], ['New chat', 'Ctrl N'], ['Quick chat', 'Ctrl Q'], ['Search chats', 'Ctrl F'], ['New line in a message', 'Shift Enter']]],
-    ['Projects', [['Open folder', 'Ctrl O'], ['Switch to project 1–9', 'Ctrl 1 … 9'], ['Project board', 'Ctrl G']]],
-  ],
-  [
-    ['Panels', [['Chat list', 'Ctrl S'], ['Usage and agents', 'Ctrl B'], ['Browser', 'Ctrl Shift Q'], ['Music', 'Ctrl M']]],
-    ['Browser', [['New tab', 'Ctrl T'], ['Close tab', 'Ctrl W'], ['Address', 'Ctrl L'], ['Reload', 'Ctrl R'], ['Back', 'Alt Left'], ['Forward', 'Alt Right']]],
-    ['Code', [['Files and editor', 'Ctrl Shift E'], ['Search in files', 'Ctrl Shift F'], ['Terminal', 'Ctrl `'], ['Changes', 'Ctrl D'], ['Replay edits', 'Ctrl E'], ['Find in a file', 'Ctrl F'], ['Replace in a file', 'Ctrl H']]],
-    ['App', [['Keyboard shortcuts', 'Ctrl /'], ['Zoom in', 'Ctrl +'], ['Zoom out', 'Ctrl −'], ['Reset zoom', 'Ctrl 0'], ['Restart Brewhouse', 'Ctrl Shift R']]],
-  ],
+  ['Chat', [['Go to chat', 'Ctrl Shift W'], ['Type a message', 'Ctrl T'], ['New chat', 'Ctrl N'], ['Quick chat', 'Ctrl Q'], ['Search chats', 'Ctrl F'], ['New line in a message', 'Shift Enter']]],
+  ['Projects', [['Open folder', 'Ctrl O'], ['Switch to project 1–9', 'Ctrl 1…9'], ['Project board', 'Ctrl G']]],
+  ['Panels', [['Chat list', 'Ctrl S'], ['Usage and agents', 'Ctrl B'], ['Browser', 'Ctrl Shift Q'], ['Music', 'Ctrl M']]],
+  ['Browser', [['New tab', 'Ctrl T'], ['Close tab', 'Ctrl W'], ['Address', 'Ctrl L'], ['Reload', 'Ctrl R'], ['Back', 'Alt ←'], ['Forward', 'Alt →']]],
+  ['Code', [['Files and editor', 'Ctrl Shift E'], ['Search in files', 'Ctrl Shift F'], ['Terminal', 'Ctrl `'], ['Changes', 'Ctrl D'], ['Replay edits', 'Ctrl E'], ['Find in a file', 'Ctrl F'], ['Replace in a file', 'Ctrl H']]],
+  ['App', [['Keyboard shortcuts', 'Ctrl /'], ['Zoom in', 'Ctrl +'], ['Zoom out', 'Ctrl −'], ['Reset zoom', 'Ctrl 0'], ['Restart Brewhouse', 'Ctrl Shift R']]],
 ];
 
-function Shortcuts() {
+// Every word typed has to be in the group, the name or the keys, so "code ctrl f" works as well as "zoom".
+function matching(query) {
+  const words = query.toLowerCase().split(/[\s+]+/).filter(Boolean);
+  if (!words.length) return KEYS;
+  return KEYS.map(([title, rows]) => [title, rows.filter(([what, keys]) => {
+    const text = `${title} ${what} ${keys}`.toLowerCase();
+    // A single character is a key, or it would be found in the middle of words like Shift.
+    const caps = keys.toLowerCase().split(' ');
+    return words.every((word) => (word.length === 1 ? caps.includes(word) : text.includes(word)));
+  })]).filter(([, rows]) => rows.length);
+}
+
+function Shortcuts({ query }) {
+  const groups = matching(query);
+  if (!groups.length) return <p className="muted keys-none">No shortcuts match “{query.trim()}”.</p>;
   return (
-    <div className="guide-keys">
-      {KEYS.map((column, i) => (
-        <div key={i}>
-          {column.map(([title, rows]) => (
-            <section className="guide-card" key={title}>
-              <h4>{title}</h4>
-              {rows.map(([what, keys]) => <div className="guide-row" key={what}>{what}<kbd>{keys}</kbd></div>)}
-            </section>
-          ))}
-        </div>
+    <div className="keys-list">
+      {groups.map(([title, rows]) => (
+        <section className="keys-group" key={title}>
+          <h4>{title}</h4>
+          <div className="keys-rows">
+            {rows.map(([what, keys]) => (
+              <div className="keys-row" key={what}>{what}<span className="keys-caps">{keys.split(' ').map((key, i) => <kbd key={i}>{key}</kbd>)}</span></div>
+            ))}
+          </div>
+        </section>
       ))}
     </div>
   );
@@ -68,12 +79,16 @@ function Shortcuts() {
 
 export function Guide({ start = 'How to' }) {
   const [page, setPage] = useState(start);
+  const [query, setQuery] = useState('');
   return (
     <div className="guide">
-      <div className="guide-tabs" role="tablist">
-        {['How to', 'Shortcuts'].map((p) => <button key={p} role="tab" aria-selected={p === page} className={p === page ? 'on' : ''} onClick={() => setPage(p)}>{p}</button>)}
+      <div className="guide-top">
+        <div className="guide-tabs" role="tablist">
+          {['How to', 'Shortcuts'].map((p) => <button key={p} role="tab" aria-selected={p === page} className={p === page ? 'on' : ''} onClick={() => setPage(p)}>{p}</button>)}
+        </div>
+        {page === 'Shortcuts' && <input type="search" className="keys-search" placeholder="Search shortcuts…" aria-label="Search shortcuts" value={query} onChange={(e) => setQuery(e.target.value)} />}
       </div>
-      {page === 'How to' ? <HowTo /> : <Shortcuts />}
+      {page === 'How to' ? <HowTo /> : <Shortcuts query={query} />}
     </div>
   );
 }
