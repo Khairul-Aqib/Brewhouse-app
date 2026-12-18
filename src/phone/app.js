@@ -999,12 +999,13 @@ function stamp(status) {
   return svg('svg', { class: `stamp ${status}`, viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('circle', { cx: 12, cy: 12, r: 10 }),
     svg('g', turned, fill && svg('path', { d: fill, class: 'coffee' }), line && svg('path', { d: line })));
 }
+let stepsDropped = 0; // steps that scrolled off the end of the list: only the last ones are kept
 const count = (n) => `${n} ${n === 1 ? 'step' : 'steps'}`;
 const stepList = (steps) => make('div', { class: 'steps' }, ...steps.map((s) => make('details', { class: `step ${s.status ?? 'note'}` },
   make('summary', {}, stamp(s.status), make('span', {}, `${s.words}${SAID[s.status] ?? ''}`)), make('pre', {}, s.text))));
 function foldedSteps(steps) {
   const problems = steps.filter((s) => s.status === 'failed' || s.status === 'denied').length;
-  return make('details', { class: 'activity' }, make('summary', {}, make('span', { class: 'pill-steps' }, count(steps.length)), problems > 0 && make('em', {}, `${problems} failed or denied`)), stepList(steps));
+  return make('details', { class: 'activity' }, make('summary', {}, make('span', { class: 'pill-steps' }, count(steps.length + stepsDropped)), problems > 0 && make('em', {}, `${problems} failed or denied`)), stepList(steps));
 }
 
 let stepsOpen = false; // the steps of the reply being written
@@ -1013,7 +1014,7 @@ function workingTurn(running, steps, approval) {
   const name = NAMES[running.agent];
   const current = !running.stopping && !running.waiting ? steps.findLast((s) => s.status === 'waiting') : null;
   const says = running.stopping ? 'Stopping…' : running.waiting ? `${name} is waiting for you` : current ? `${current.words}…` : 'Working on it…';
-  const button = steps.length > 0 && make('button', { type: 'button', class: 'pill-steps', 'aria-expanded': String(stepsOpen) }, count(steps.length));
+  const button = steps.length > 0 && make('button', { type: 'button', class: 'pill-steps', 'aria-expanded': String(stepsOpen) }, count(steps.length + stepsDropped));
   const popped = steps.length > 0 && make('div', { class: 'popped' }, stepList(steps));
   if (popped) popped.hidden = !stepsOpen;
   if (button) button.onclick = () => { stepsOpen = !stepsOpen; popped.hidden = !stepsOpen; button.setAttribute('aria-expanded', String(stepsOpen)); };
@@ -1053,6 +1054,7 @@ function chat(id, projectId, data) {
   const { project: name, title, messages, running, approval, queued } = data;
   header(name, title, `p/${projectId}`);
   const steps = data.steps ?? [];
+  stepsDropped = data.stepsDropped ?? 0;
   // Finished steps go inside the last reply to your last message. With no reply, they stand on their own.
   const lastReply = messages.findLastIndex((m) => AI[m.from]);
   const answered = lastReply > messages.findLastIndex((m) => m.from === 'user') ? lastReply : -1;

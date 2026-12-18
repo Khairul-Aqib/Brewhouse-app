@@ -107,6 +107,7 @@ export function Composer({ replyTo, cancelReply, s, agent, setAgent, text, setTe
             {agent !== 'agy' && <button onClick={() => open('efforts')} disabled={!!s.running}><span className="grow">Effort</span><em>{effortName(effortLevel)}</em></button>}
             <button onClick={() => open('notes')} disabled={!!s.running}><span className="grow">Handoff notes</span><em>{s.notes ? 'Saved' : ''}</em></button>
             {agent === 'claude' && <button onClick={() => api.setHelpers(!s.helpersAllowed)} disabled={!!s.running} title="Latte may start helper agents for big jobs. They can use much more of your limit."><span className="grow">Helper agents</span><em>{s.helpersAllowed ? 'On' : 'Off'}</em></button>}
+            {agent === 'claude' && s.browserAvailable && <button onClick={() => api.setBrowser(!s.browserAllowed)} disabled={!!s.running} title={`${NAME.claude} may open and test pages on this computer, such as your dev server, in a browser of its own. It adds tools to every message, so it is off until you turn it on.`}><span className="grow">{NAME.claude}’s browser <span className="row-tag">localhost only</span></span><em>{s.browserAllowed ? 'On' : 'Off'}</em></button>}
             <hr />
             <button onClick={() => api.freshSession(agent)} disabled={!!s.running || !s.sessions[agent]}>Fresh session for {NAME[agent]}</button>
             {s.terminal && <button onClick={() => toggleTerminal()}>{terminalOpen ? 'Hide' : 'Show'} Latte’s terminal</button>}

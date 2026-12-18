@@ -328,7 +328,7 @@ function App() {
   // The finished steps go inside the last reply to your last message. With no reply, they stand on their own.
   const lastReply = s.messages.findLastIndex((m) => AI[m.from]);
   const answered = lastReply > s.messages.findLastIndex((m) => m.from === 'user') ? lastReply : -1;
-  const done = !s.running && s.activity.length > 0 && <Steps activity={s.activity} />;
+  const done = !s.running && s.activity.length > 0 && <Steps activity={s.activity} dropped={s.activityDropped ?? 0} />;
   const inChat = Boolean(s.folder);
   const recent = (s.projects ?? []).slice(0, 8).map((p) => ({
     label: p.name, checked: p.folder.toLowerCase() === s.folder?.toLowerCase(), disabled: p.missing, run: () => api.openProject(p.id),
@@ -538,7 +538,7 @@ function App() {
         {outgoing && !s.running?.shown && <Message look={look} m={outgoing} imageBase="" />}
         </Files.Provider>
 
-        {s.running?.shown && <Working running={s.running} waiting={Boolean(s.approval)} activity={s.activity} />}
+        {s.running?.shown && <Working running={s.running} waiting={Boolean(s.approval)} activity={s.activity} dropped={s.activityDropped ?? 0} />}
         {s.background && !s.running && <Background background={s.background}
           stop={async () => { if (await confirmHere('Stop the background work?', 'Latte’s window closes, and the job ends with it.', 'Stop')) api.stopBackground(); }} />}
         {answered < 0 && done}

@@ -64,6 +64,16 @@ export class Profiles {
     writeJson(this.file, this.data);
   }
 
+  // Only the display name changes. The sign-in folder is keyed by the id.
+  rename(agent, id, name) {
+    const clean = typeof name === 'string' ? name.trim().slice(0, 40) : '';
+    if (!clean) throw new Error('Enter an account name.');
+    const profile = this.get(agent, id);
+    if (this.data[agent].some((p) => p.id !== id && p.name.toLowerCase() === clean.toLowerCase())) throw new Error('That account name is already used.');
+    profile.name = clean;
+    writeJson(this.file, this.data);
+  }
+
   list() {
     return Object.fromEntries(Object.keys(KINDS).map((agent) =>
       [agent, this.data[agent].map((p) => ({ ...p, signIn: this.signInCommand(agent, p.id) }))]));

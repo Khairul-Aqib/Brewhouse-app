@@ -122,6 +122,7 @@ export function Panel({ s, open, smooth, toggle, showChanges, showReplay, showFi
   const others = [['Context', s.usage?.context], ['7 day limit', s.limits?.seven?.percent, s.limits?.seven?.resets]];
   const meters = (all) => (
     <>
+      {account && <div className="acct"><small>Latte account</small><b>{account.name}</b></div>}
       <Meter label="5 hour limit" percent={five} resets={s.limits?.five?.resets} />
       {others.filter(([, percent]) => all || percent >= HIGH).map(([label, percent, resets]) => <Meter key={label} label={label} percent={percent} resets={resets} />)}
     </>

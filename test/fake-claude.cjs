@@ -68,6 +68,14 @@ process.stdin.on('data', async (d) => {
     const answer = said[1] ? JSON.parse(said[1]).hookSpecificOutput.permissionDecision : 'none';
     return run('Stop', { last_assistant_message: `safe:${said[0] === ''} risky:${answer}` });
   }
+  if (mode === 'many') { // a long job: 35 steps, one after another
+    for (let i = 1; i <= 35; i++) {
+      const tool = { tool_use_id: 'm' + i, tool_name: 'Read', tool_input: { file_path: `C:/x/file${i}.txt` } };
+      await run('PreToolUse', tool);
+      await run('PostToolUse', tool);
+    }
+    return run('Stop', { last_assistant_message: 'done' });
+  }
   if (mode !== 'approval') return run('Stop', { last_assistant_message: 'reply from claude' });
   const tool = { tool_use_id: 't1', tool_name: 'Bash', tool_input: { command: 'dir' } };
   await run('PreToolUse', tool);

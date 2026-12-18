@@ -3,6 +3,7 @@ import { resetTime } from './limits.js';
 import { plainStep } from './plain.js';
 import { classify, measure, describe } from './blastRadius.js';
 import { editOf } from './replay.js';
+import { SERVER_NAME, ALLOW_RULE, TOOL_NAMES } from './browserTools.js';
 import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 const parse = (t) => { try { return JSON.parse(t); } catch { return null; } };
 const HOOK = fileURLToPath(new URL('./turnHook.js', import.meta.url));
+const BROWSER_SERVER = fileURLToPath(new URL('./browserServer.js', import.meta.url)); // gives Claude its browser tools, when they are on
 // The installed app brings its own Node, as the computer it is on may have none. From source, Node is on the PATH.
 const OWN_NODE = process.resourcesPath ? join(process.resourcesPath, 'node.exe') : '';
 const NODE = OWN_NODE && existsSync(OWN_NODE) ? OWN_NODE : 'node';
@@ -94,7 +96,7 @@ const AGY = new RegExp(START + String.raw`agy(\.exe|\.cmd)?\s[^;&|\n]*(?<=\s)(-p
 export const jobOf = (command) => (CODEX.test(command) ? 'codex' : AGY.test(command) ? 'agy' : null);
 
 export async function openClaude({ launchTerminal, cwd, accountEnv = {}, sessionId, model, effort, onScreen = () => {}, onStatus = () => {}, onHelper = () => {}, helpers = false, auto = false, imageDir, wait = {}, pluginDirs = [],
-  onBackground = () => {}, onLate = () => {}, onLateStep = () => {}, onLateAttention = () => {} }) {
+  onBackground = () => {}, onLate = () => {}, onLateStep = () => {}, onLateAttention = () => {}, browser = null }) {
   const { settle: pause = 800, ready: readyLimit = 20000, received: receivedLimit = 15000 } = wait;
   if (effort && effort !== 'default' && !CLAUDE_EFFORTS.includes(effort)) throw new Error('That Claude effort level is not on the list.');
   if (model && model !== 'default' && !CLAUDE_MODELS.some((m) => m.id === model)) throw new Error('That Claude model is not on the list.');
@@ -154,6 +156,11 @@ export async function openClaude({ launchTerminal, cwd, accountEnv = {}, session
     req.on('end', async () => {
       const body = parse(data);
       if (req.url === '/ready') { ready = true; type(); return res.end(); }
+      // Claude's browser tools. They belong to the session, so they are answered whether or not a message is waiting.
+      if (req.url === '/browser') {
+        if (!browser || !TOOL_NAMES.has(body?.tool)) { res.writeHead(404); return res.end(); }
+        return res.end(JSON.stringify(await browser.call(body.tool, body.args ?? {})));
+      }
       // Usage and helper agents belong to the session, not to one message.
       if (req.url === '/status' && body) { onStatus(body); return res.end(); }
       if (req.url === '/helper' && body?.id) { onHelper(body); return res.end(); }
@@ -237,7 +244,7 @@ export async function openClaude({ launchTerminal, cwd, accountEnv = {}, session
       res.end();
     });
   });
-  const cleanUp = () => { alive = false; server.close(); server.closeAllConnections(); rmSync(pluginDir, { recursive: true, force: true }); };
+  const cleanUp = () => { alive = false; server.close(); server.closeAllConnections(); rmSync(pluginDir, { recursive: true, force: true }); browser?.end(); };
 
   try {
     await new Promise((ok, no) => { server.once('error', no); server.listen(0, '127.0.0.1', ok); });
@@ -253,9 +260,13 @@ export async function openClaude({ launchTerminal, cwd, accountEnv = {}, session
     const settings = join(pluginDir, 'settings.json');
     // Pasted pictures live outside the project. Claude may read that folder, and nothing more, so it is not
     // added as a working folder (which also makes Claude Code stop and ask whether you trust it).
-    const readable = imageDir ? { permissions: { allow: [`Read(//${forwardSlashes(imageDir).replace(/^([A-Za-z]):/, (_, d) => d.toLowerCase())}/**)`] } } : {};
+    const allow = [...(imageDir ? [`Read(//${forwardSlashes(imageDir).replace(/^([A-Za-z]):/, (_, d) => d.toLowerCase())}/**)`] : []),
+      ...(browser ? [ALLOW_RULE] : [])]; // the browser's tools only ever act on a page on this computer, so they do not ask each time
+    const readable = allow.length ? { permissions: { allow } } : {};
+    const mcp = join(pluginDir, 'browser-mcp.json');
+    if (browser) writeFileSync(mcp, JSON.stringify({ mcpServers: { [SERVER_NAME]: { command: NODE, args: [BROWSER_SERVER], env: { BH_URL: url, BH_TOKEN: token } } } }));
     writeFileSync(settings, JSON.stringify({ ...readable, statusLine: { type: 'command', command: `${NODE === 'node' ? NODE : `"${forwardSlashes(NODE)}"`} "${forwardSlashes(HOOK)}" ${url} ${token} status` } }));
-    const command = `claude --plugin-dir "${pluginDir}" ${plugins.map((p) => `--plugin-dir "${p}" `).join('')}--settings "${settings}" --setting-sources project,local --permission-mode ${auto ? 'auto' : 'default'} ` +
+    const command = `claude --plugin-dir "${pluginDir}" ${plugins.map((p) => `--plugin-dir "${p}" `).join('')}--settings "${settings}" ${browser ? `--mcp-config "${forwardSlashes(mcp)}" ` : ''}--setting-sources project,local --permission-mode ${auto ? 'auto' : 'default'} ` +
       `--tools "Read,Glob,Grep,Write,Edit,Bash,PowerShell,WebSearch,WebFetch${plugins.length ? ',Skill' : ''}${helpers ? ',Agent' : ''}" ` +
       (model ? `--model ${model} ` : '') +
       (effort && effort !== 'default' ? `--effort ${effort} ` : '') +

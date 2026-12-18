@@ -76,6 +76,12 @@ export const accountMethods = {
     this.changed();
   },
 
+  renameAccount(agent, id, name) {
+    if (this.run) throw new Error('Stop the current run first.');
+    this.profiles.rename(agent, id, name);
+    this.changed();
+  },
+
   labelAccount(agent, id, label) {
     if (this.run) throw new Error('Stop the current run first.');
     this.profiles.setLabel(agent, id, label);

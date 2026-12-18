@@ -62,10 +62,10 @@ function readLater(path) {
 }
 
 export class Controller {
-  constructor({ dataDir, launch, launchTerminal, claudeWait, nodePath, nodeEnv = {}, openSignIn, notify = () => {}, onScreen = () => {}, shared = {} }) {
+  constructor({ dataDir, launch, launchTerminal, claudeWait, nodePath, nodeEnv = {}, openSignIn, notify = () => {}, onScreen = () => {}, shared = {}, browserPages = null }) {
     const first = !shared.profiles; // the others use what the first one loaded
     for (const name of SHARED) Object.defineProperty(this, name, { get: () => shared[name], set: (value) => { shared[name] = value; } });
-    Object.assign(this, { launch, launchTerminal, claudeWait, nodePath, nodeEnv, openSignIn, notify, onScreen });
+    Object.assign(this, { launch, launchTerminal, claudeWait, nodePath, nodeEnv, openSignIn, notify, onScreen, browserPages });
     this.closes = 0; // goes up each time Claude is closed, so a send that was still starting it can tell
     this.attention = 0; // goes up each time Claude's terminal should be shown
     this.usage = null; // figures for the open Claude session
@@ -138,7 +138,7 @@ export class Controller {
     this.background = null; // what Claude is still waiting on after its reply: { since, labels, step }
     this.late = 0; // replies that arrived on their own, so they can be announced
     this.lateWaiting = []; // ones that arrived during another reply
-    this.activity = [];
+    this.activity = []; this.activityDropped = 0;
     this.approvals = [];
     this.error = null;
     this.draft = null; // text of a message that was not sent, to put back in the box
@@ -211,6 +211,7 @@ export class Controller {
       lock: lock ? { state: lock.state, agent: lock.agent, folder: lock.folder } : null,
       damagedLocks: this.locks.damaged ?? null,
       activity: this.activity,
+      activityDropped: this.activityDropped,
       background: this.background,
       approval: this.approvals[0] ? { id: this.approvals[0].id, title: this.approvals[0].title, detail: this.approvals[0].detail } : null,
       error: this.error,
@@ -223,6 +224,8 @@ export class Controller {
       usage: this.usage,
       helpers: this.helpers,
       helpersAllowed: p?.chat.helpers === true,
+      browserAllowed: p?.chat.browser === true,
+      browserAvailable: Boolean(this.browserPages),
       auto: p?.chat.auto === true,
       tasks: this.tasks,
     };
@@ -352,6 +355,17 @@ export class Controller {
     this.project.chat.helpers = on === true;
     this.project.save();
     this.closeClaude(); // takes effect in the next session
+    this.changed();
+  }
+
+  // Claude's browser adds tools to every message, so it is off unless you turn it on for this project.
+  setBrowser(on) {
+    if (this.run) throw new Error('Stop the current run first.');
+    if (!this.project || !this.browserPages) return;
+    this.project.chat.browser = on === true;
+    this.project.save();
+    if (!on) this.browserPages.end(this.project.id); // its page and logins go now, also if no session had it
+    this.closeClaude(); // takes effect in the next session, and ends the page of this one
     this.changed();
   }
 
@@ -522,7 +536,7 @@ export class Controller {
     if (fresh) { applyDefaults(chat, this.defaults); this.applyProjectSettings(chat, key); }
     this.project = { folder, key, id, chat, save };
     this.switching = null;
-    this.activity = [];
+    this.activity = []; this.activityDropped = 0;
     this.error = null;
     this.draft = null;
   }
@@ -562,7 +576,7 @@ export class Controller {
     this.edits = [];
     this.project = null;
     this.switching = null;
-    this.activity = [];
+    this.activity = []; this.activityDropped = 0;
     this.error = null;
     this.draft = null;
     this.refreshChats();
@@ -938,7 +952,7 @@ export class Controller {
     const runId = randomUUID();
     this.locks.acquire(p.key, { runId, agent, folder: p.folder }); // saved before any launch
     const run = this.run = { agent, account, stopping: false, handle: null, startedAt: Date.now(), text };
-    this.activity = [];
+    this.activity = []; this.activityDropped = 0;
     if (agent === 'claude') this.edits = [];
     this.error = null;
     this.draft = null;
@@ -996,7 +1010,10 @@ export class Controller {
         // An entry with a key is a requested action; its outcome arrives later.
         activity: (t, key, plain) => {
           run.asking = false;
-          this.activity = [...this.activity, { text: t.slice(0, 400), plain: plain?.slice(0, 80), key: key ?? null, status: key ? 'waiting' : null }].slice(-30);
+          // Only the last 30 steps are kept, but the count goes on: activityDropped is how many have scrolled off.
+          const all = [...this.activity, { text: t.slice(0, 400), plain: plain?.slice(0, 80), key: key ?? null, status: key ? 'waiting' : null }];
+          this.activityDropped += all.slice(0, Math.max(0, all.length - 30)).filter((a) => a.text !== 'Starting Claude.').length; // that one is not a step
+          this.activity = all.slice(-30);
           // Codex steps arrive without a plain form; its commands are not shown on the card either.
           if (key) this.updateTask(task, (was) => ({ steps: was.steps + 1, now: plain ?? 'working' }));
           this.changed();
@@ -1044,7 +1061,7 @@ export class Controller {
           }
           const mine = {}; // so a window that has been replaced is not listened to
           const session = closes !== this.closes ? null : await openClaude({ onBackground: (running) => this.claudeBackground(mine, running), onLate: (t) => this.claudeLate(mine, account, t),
-            onLateStep: (step) => this.claudeLateStep(mine, step), onLateAttention: () => this.claudeLateAttention(mine), pluginDirs, launchTerminal: this.launchTerminal, cwd: p.folder, accountEnv, sessionId: state.sessionId, model: state.model, effort: state.effort, imageDir, wait: this.claudeWait, onScreen: this.onScreen, helpers: p.chat.helpers === true, auto: p.chat.auto === true,
+            onLateStep: (step) => this.claudeLateStep(mine, step), onLateAttention: () => this.claudeLateAttention(mine), pluginDirs, browser: p.chat.browser === true ? this.browserPages?.begin(p.id) : null, launchTerminal: this.launchTerminal, cwd: p.folder, accountEnv, sessionId: state.sessionId, model: state.model, effort: state.effort, imageDir, wait: this.claudeWait, onScreen: this.onScreen, helpers: p.chat.helpers === true, auto: p.chat.auto === true,
             onStatus: (data) => this.claudeStatus(profile.id, data), onHelper: (helper) => this.claudeHelper(helper) });
           if (session && closes === this.closes) {
             this.claude = { key, session, mine };

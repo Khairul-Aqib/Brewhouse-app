@@ -225,6 +225,7 @@ export class Workspace {
         ...(AGENTS.includes(m.from) && { videos: videosIn(m.text, c ? c.project.folder : saved.folder).map(({ name, size }) => ({ name, size })) }) })).concat(sending),
       running: c?.run ? { agent: c.run.agent, startedAt: c.run.startedAt, waiting: statusOf(c) === 'needs', stopping: c.run.stopping } : null,
       // The steps of the reply being written, or of the last one. Paths inside the project are shortened.
+      stepsDropped: c?.activityDropped ?? 0, // steps that scrolled off the end of that list
       steps: (c?.activity ?? []).map((a) => ({ words: stepWords(a), text: a.text.split(c.project.folder).join('.'), status: a.status ?? null })),
       // A request too long to show whole can only be answered on the PC.
       approval: asked ? { id: asked.id, title: asked.title, detail: asked.detail.slice(0, SHOWN), cut: asked.detail.length > SHOWN } : null,

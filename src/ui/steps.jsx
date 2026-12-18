@@ -27,8 +27,10 @@ export function Stamp({ status }) {
 }
 
 // Every step. Click one to see the exact command.
-const List = ({ steps }) => (
+// dropped: how many earlier steps are no longer kept. Only the last 30 are.
+const List = ({ steps, dropped = 0 }) => (
   <div className="steps">
+    {dropped > 0 && <p className="steps-cut">The first {dropped} {dropped === 1 ? 'step is' : 'steps are'} not kept. This is the last {steps.length}.</p>}
     {steps.map((step, i) => (
       <details key={step.key ?? i} className={`step ${step.status ?? 'note'}`}>
         <summary><Stamp status={step.status} /><span>{stepWords(step)}{SAID[step.status] ?? ''}</span></summary>
@@ -42,12 +44,12 @@ const count = (n) => `${n} ${n === 1 ? 'step' : 'steps'}`;
 const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
 // The button under a finished reply.
-export function Steps({ activity }) {
+export function Steps({ activity, dropped = 0 }) {
   const problems = activity.filter((a) => a.status === 'failed' || a.status === 'denied').length;
   return (
     <details className="activity">
-      <summary><span className="pill-steps">{count(activity.length)}</span>{problems > 0 && <em>{problems} failed or denied</em>}</summary>
-      <List steps={activity} />
+      <summary><span className="pill-steps">{count(activity.length + dropped)}</span>{problems > 0 && <em>{problems} failed or denied</em>}</summary>
+      <List steps={activity} dropped={dropped} />
     </details>
   );
 }
@@ -75,7 +77,7 @@ export function Background({ background, stop }) {
   );
 }
 
-export function Working({ running, waiting, activity }) {
+export function Working({ running, waiting, activity, dropped = 0 }) {
   const [now, setNow] = useState(Date.now);
   const [open, setOpen] = useState(false);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
@@ -90,12 +92,12 @@ export function Working({ running, waiting, activity }) {
           <div className="now">
             <Stamp status="waiting" />
             <span className="doing" role="status">{running.stopping ? 'Stopping…' : waiting ? `${name} is waiting for you` : current ? `${stepWords(current)}…` : 'Working on it…'}</span>
-            {activity.length > 0 && <button type="button" className="pill-steps" aria-expanded={open} onClick={() => setOpen(!open)}>{count(activity.length)}</button>}
+            {activity.length > 0 && <button type="button" className="pill-steps" aria-expanded={open} onClick={() => setOpen(!open)}>{count(activity.length + dropped)}</button>}
           </div>
           {/* One mark for each step so far. */}
           {activity.length > 0 && <div className="bar" aria-hidden="true">{activity.map((a, i) => <i key={a.key ?? i} className={a.status ?? 'finished'} />)}</div>}
         </div>
-        {open && activity.length > 0 && <div className="popped"><List steps={activity} /></div>}
+        {open && activity.length > 0 && <div className="popped"><List steps={activity} dropped={dropped} /></div>}
       </div>
     </div>
   );

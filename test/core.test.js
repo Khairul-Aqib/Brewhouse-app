@@ -3049,3 +3049,188 @@ test('the end of crash.log is read for the details', async () => {
   writeFileSync(join(dir, 'crash.log'), Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join('\n') + '\n');
   assert.deepEqual(logTail(dir, 3), ['line 10', 'line 11', 'line 12']);
 });
+
+// ---- Claude's browser
+import { localAddress, TOOLS, TOOL_NAMES, browserStep, cleanInput, keyName, readText, ALLOW_RULE, SERVER_NAME } from '../src/core/browserTools.js';
+import { openClaude } from '../src/core/claude.js';
+import { spawn as spawnProcess } from 'node:child_process';
+import { createServer as createHttpServer } from 'node:http';
+
+test('claude browser: only pages on this computer can be opened', () => {
+  for (const ok of ['localhost:5173', 'http://localhost:3000/a?b=1', 'http://127.0.0.1:8080', 'https://127.0.0.1/x', 'http://[::1]:5173/', 'http://app.localhost:3000', '  localhost:5173  ', 'HTTP://LOCALHOST:5173'])
+    assert.ok(localAddress(ok), ok);
+  assert.equal(localAddress('localhost:5173'), 'http://localhost:5173/');
+  for (const no of ['', '   ', null, undefined, 'https://example.com', 'example.com', 'http://localhost.evil.com', 'http://evil.com/#localhost', 'http://127.0.0.1.evil.com', 'http://localhost@evil.com',
+    'http://user:pass@localhost:3000', 'file:///C:/Windows/win.ini', 'javascript:alert(1)', 'data:text/html,hi', 'ftp://localhost', 'chrome://settings', 'http://192.168.1.5:3000', 'http://10.0.0.1', 'http://0.0.0.0:5173', 'http://[::ffff:8.8.8.8]'])
+    assert.equal(localAddress(no), null, String(no));
+});
+
+test('claude browser: every tool has a name, a schema and a plain step, and none can be used under another name', () => {
+  assert.equal(TOOLS.length, TOOL_NAMES.size);
+  for (const t of TOOLS) {
+    assert.match(t.name, /^[a-z_]+$/);
+    assert.ok(t.description.length > 10 && t.description.length < 260, t.name);
+    assert.equal(t.inputSchema.type, 'object');
+    for (const need of t.inputSchema.required ?? []) assert.ok(t.inputSchema.properties[need], `${t.name} needs ${need}`);
+    assert.ok(browserStep(`mcp__${SERVER_NAME}__${t.name}`), t.name);
+    assert.equal(plainStep(`mcp__${SERVER_NAME}__${t.name}`, ''), browserStep(`mcp__${SERVER_NAME}__${t.name}`));
+  }
+  assert.equal(browserStep('click'), null, 'a tool of the same name from elsewhere is not the browser');
+  assert.equal(browserStep('mcp__other__click'), null);
+  assert.equal(ALLOW_RULE, `mcp__${SERVER_NAME}`);
+});
+
+test('claude browser: input from the browser part is cleaned before it reaches the page', () => {
+  assert.deepEqual(cleanInput({ type: 'mouseDown', x: 99999, y: -5, button: 'evil', clickCount: 9, modifiers: ['shift', 'hack'] }), { type: 'mouseDown', x: 1279, y: 0, button: 'left', clickCount: 3, modifiers: ['shift'] });
+  assert.deepEqual(cleanInput({ type: 'mouseWheel', x: 10.6, y: 20, deltaY: 99999 }), { type: 'mouseWheel', x: 11, y: 20, deltaX: 0, deltaY: 3000 });
+  assert.deepEqual(cleanInput({ type: 'keyDown', keyCode: 'a' }), { type: 'keyDown', keyCode: 'a' });
+  assert.equal(cleanInput({ type: 'keyDown', keyCode: 'x'.repeat(40) }), null);
+  assert.equal(cleanInput({ type: 'keyDown' }), null);
+  for (const bad of [null, {}, { type: 'evil' }, { type: 'loadURL', url: 'https://example.com' }, 'mouseDown']) assert.equal(cleanInput(bad), null);
+  assert.equal(keyName('Enter'), 'Enter'); assert.equal(keyName(' escape '), 'Escape'); assert.equal(keyName('F13'), null); assert.equal(keyName('Control+C'), null);
+});
+
+test('claude browser: what the page lists is plain text, with a note when there is more', () => {
+  const text = readText({ url: 'http://localhost:5173/', title: 'Claims', text: 'Staff Claims', rows: ['[1] button "Save"', '[2] link "Home" -> /'], more: 3 });
+  assert.match(text, /Page: Claims/); assert.match(text, /\[1\] button "Save"/); assert.match(text, /3 more are not listed/);
+  assert.match(readText({ url: 'x', title: '', text: '', rows: [], more: 0 }), /\(none found\)/);
+});
+
+// Runs src/core/browserServer.js as Claude Code would, against a stand-in for Brewhouse.
+async function withBrowserServer(answer, run) {
+  const seen = [];
+  const backend = createHttpServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => { seen.push({ url: req.url, token: req.headers['x-rd-token'], body: JSON.parse(body || '{}') }); res.setHeader('content-type', 'application/json'); if (answer === 'fail') { res.writeHead(500); return res.end(); } res.end(JSON.stringify(answer(JSON.parse(body)))); });
+  });
+  await new Promise((ok) => backend.listen(0, '127.0.0.1', ok));
+  const child = spawnProcess(process.execPath, [fileURLToPath(new URL('../src/core/browserServer.js', import.meta.url))], { env: { ...process.env, BH_URL: `http://127.0.0.1:${backend.address().port}/`, BH_TOKEN: 'secret-token' } });
+  let buffer = ''; const waiting = new Map();
+  child.stdout.on('data', (d) => { buffer += d; let at; while ((at = buffer.indexOf('\n')) >= 0) { const msg = JSON.parse(buffer.slice(0, at)); buffer = buffer.slice(at + 1); waiting.get(msg.id)?.(msg); } });
+  let id = 0;
+  const ask = (method, params) => new Promise((ok) => { const n = ++id; waiting.set(n, ok); child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n'); });
+  try { await run({ ask, seen, notify: (method) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method }) + '\n') }); } finally { child.kill(); backend.close(); backend.closeAllConnections(); }
+}
+
+test('claude browser: the tool server lists the tools and passes each call to Brewhouse with the session token', async () => {
+  await withBrowserServer((b) => (b.tool === 'screenshot' ? { text: 'a picture', image: { data: 'QUJD', mime: 'image/jpeg' } } : b.tool === 'click' ? { error: 'There is no element [9]' } : { text: `ran ${b.tool}` }), async ({ ask, seen, notify }) => {
+    const init = await ask('initialize', { protocolVersion: '2025-03-26' });
+    assert.equal(init.result.protocolVersion, '2025-03-26'); assert.equal(init.result.serverInfo.name, SERVER_NAME); assert.ok(init.result.capabilities.tools);
+    notify('notifications/initialized'); // no answer is expected, and none may come back as the next one
+    const list = await ask('tools/list');
+    assert.deepEqual(list.result.tools.map((t) => t.name), TOOLS.map((t) => t.name));
+    const read = await ask('tools/call', { name: 'read_page', arguments: { more_text: true } });
+    assert.deepEqual(read.result, { isError: false, content: [{ type: 'text', text: 'ran read_page' }] });
+    assert.deepEqual(seen[0], { url: '/browser', token: 'secret-token', body: { tool: 'read_page', args: { more_text: true } } });
+    const shot = await ask('tools/call', { name: 'screenshot', arguments: {} });
+    assert.deepEqual(shot.result.content, [{ type: 'text', text: 'a picture' }, { type: 'image', data: 'QUJD', mimeType: 'image/jpeg' }]);
+    const bad = await ask('tools/call', { name: 'click', arguments: { ref: 9 } });
+    assert.equal(bad.result.isError, true); assert.match(bad.result.content[0].text, /no element \[9\]/);
+    const unknown = await ask('tools/call', { name: 'delete_everything', arguments: {} });
+    assert.equal(unknown.error.code, -32602); assert.equal(seen.length, 3, 'an unknown tool never reaches Brewhouse');
+    assert.equal((await ask('ping')).result && 'ok', 'ok');
+    assert.equal((await ask('resources/list')).error.code, -32601);
+  });
+});
+
+test('claude browser: the tool server says so when Brewhouse cannot be reached or refuses', async () => {
+  await withBrowserServer('fail', async ({ ask }) => {
+    const r = await ask('tools/call', { name: 'read_page', arguments: {} });
+    assert.equal(r.result.isError, true); assert.match(r.result.content[0].text, /did not answer/);
+  });
+  const child = spawnProcess(process.execPath, [fileURLToPath(new URL('../src/core/browserServer.js', import.meta.url))], { env: { ...process.env, BH_URL: 'http://127.0.0.1:1/', BH_TOKEN: 'x' } });
+  const reply = await new Promise((ok) => { child.stdout.once('data', (d) => ok(JSON.parse(String(d)))); child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'read_page', arguments: {} } }) + '\n'); });
+  child.kill();
+  assert.equal(reply.result.isError, true); assert.match(reply.result.content[0].text, /could not be reached/);
+});
+
+// A Claude terminal that is not real: it records the command it was started with.
+function fakeTerminal() {
+  const seen = {}; let end;
+  const term = { onData() {}, write() {}, resize() {}, stop() { end({ jobEmpty: true }); }, closed: new Promise((ok) => { end = ok; }) };
+  return { seen, launchTerminal: (command, cwd, env) => { Object.assign(seen, { command, cwd, env }); return term; } };
+}
+const quoted = (command, flag) => new RegExp(`${flag} "([^"]+)"`).exec(command)?.[1];
+
+test('claude browser: with it on, Claude is given the tool server, allowed to use it, and the page ends with the session', async () => {
+  const { seen, launchTerminal } = fakeTerminal();
+  const calls = []; let ended = 0;
+  const session = await openClaude({ launchTerminal, cwd: process.cwd(), browser: { call: async (tool, args) => { calls.push([tool, args]); return { text: `did ${tool}` }; }, end: () => { ended++; } } });
+  const config = quoted(seen.command, '--mcp-config');
+  assert.ok(config && existsSync(config), 'a config file for the tool server was written');
+  const server = JSON.parse(readFileSync(config, 'utf8')).mcpServers[SERVER_NAME];
+  assert.ok(server.args[0].endsWith('browserServer.js')); assert.match(server.env.BH_URL, /^http:\/\/127\.0\.0\.1:\d+\/$/); assert.ok(server.env.BH_TOKEN);
+  assert.deepEqual(JSON.parse(readFileSync(quoted(seen.command, '--settings'), 'utf8')).permissions.allow, [ALLOW_RULE], 'no approval card for every click');
+  assert.match(seen.command, /--tools "Read,Glob,Grep,Write,Edit,Bash,PowerShell,WebSearch,WebFetch"/, 'the built-in tools are unchanged');
+  const post = (url, token, body) => fetch(url + 'browser', { method: 'POST', headers: token ? { 'x-rd-token': token } : {}, body: JSON.stringify(body) });
+  const ok = await post(server.env.BH_URL, server.env.BH_TOKEN, { tool: 'click', args: { ref: 2 } });
+  assert.deepEqual(await ok.json(), { text: 'did click' }); assert.deepEqual(calls, [['click', { ref: 2 }]]);
+  assert.equal((await post(server.env.BH_URL, 'wrong', { tool: 'click', args: {} })).status, 403, 'only this session may use it');
+  assert.equal((await post(server.env.BH_URL, null, { tool: 'click', args: {} })).status, 403);
+  assert.equal((await post(server.env.BH_URL, server.env.BH_TOKEN, { tool: 'format_disk', args: {} })).status, 404, 'a tool that is not on the list is refused');
+  assert.equal(calls.length, 1);
+  await session.close();
+  assert.equal(ended, 1, 'the page goes when the session does'); assert.ok(!existsSync(config), 'the temporary files are removed');
+});
+
+test('claude browser: with it off, nothing about it is added', async () => {
+  const { seen, launchTerminal } = fakeTerminal();
+  const session = await openClaude({ launchTerminal, cwd: process.cwd() });
+  assert.ok(!/mcp-config/.test(seen.command));
+  assert.equal(JSON.parse(readFileSync(quoted(seen.command, '--settings'), 'utf8')).permissions, undefined);
+  await session.close();
+});
+
+test('claude browser: the switch is per project, off by default, and ending it ends the page', async () => {
+  const begun = []; const ended = [];
+  const pages = { begin: (key) => { begun.push(key); return { call: async () => ({ text: 'ok' }), end: () => ended.push('session:' + key) }; }, end: (key) => ended.push('page:' + key) };
+  const { c, prompts } = setup({ App: class extends Controller { constructor(o) { super({ ...o, browserPages: pages }); } } });
+  project(c);
+  const id = c.state().chatId;
+  assert.deepEqual([c.state().browserAvailable, c.state().browserAllowed], [true, false]);
+  await c.send('claude', 'one');
+  assert.ok(!prompts().at(-1).command.includes('--mcp-config'), 'off: no tool server');
+  assert.deepEqual(begun, []);
+  c.setBrowser(true);
+  assert.equal(c.state().browserAllowed, true);
+  await c.send('claude', 'two');
+  assert.ok(prompts().at(-1).command.includes('--mcp-config'), 'on: the next session has it');
+  assert.deepEqual(begun, [id]);
+  c.setBrowser(false);
+  await waitFor(() => ended.includes(`page:${id}`) && ended.includes(`session:${id}`));
+  assert.equal(c.state().browserAllowed, false);
+  await c.send('claude', 'three');
+  assert.ok(!prompts().at(-1).command.includes('--mcp-config'), 'off again: gone from the next session');
+  assert.throws(() => { c.run = {}; c.setBrowser(true); }, /Stop the current run first/);
+  c.run = null;
+});
+
+test('claude browser: where there is no browser part, the switch is not offered and does nothing', () => {
+  const { c } = setup();
+  project(c);
+  assert.deepEqual([c.state().browserAvailable, c.state().browserAllowed], [false, false]);
+  c.setBrowser(true);
+  assert.equal(c.state().browserAllowed, false);
+});
+
+test('steps: only the last 30 are kept, but the count goes on, and each run starts it again', async () => {
+  const { c } = setup({ mode: () => 'many' });
+  project(c);
+  assert.deepEqual([c.state().activity.length, c.state().activityDropped], [0, 0]);
+  await c.send('claude', 'go');
+  const first = c.state();
+  assert.equal(first.activity.length, 30, 'the list stays short');
+  assert.equal(first.activity.length + first.activityDropped, 35, 'the count is the real one');
+  assert.match(first.activity.at(-1).text, /file35/); assert.match(first.activity[0].text, /file6\./, 'the oldest are the ones that go');
+  await c.send('claude', 'again');
+  assert.equal(c.state().activityDropped, 5, 'a new run does not add to the last one');
+  assert.equal(c.state().activity.length + c.state().activityDropped, 35);
+});
+
+test('steps: a short run drops nothing', async () => {
+  const { c } = setup();
+  project(c);
+  await c.send('claude', 'hello');
+  assert.equal(c.state().activityDropped, 0);
+});

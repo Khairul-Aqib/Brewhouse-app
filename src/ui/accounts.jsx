@@ -13,11 +13,13 @@ const shortLimit = (label) => label.replace(/^(\d+) (h|d).*$/, '$1$2');
 // One sign-in on one line. Clicking it uses it for this chat; the rest is behind ⋯.
 function AccountRow({ s, agent, account }) {
   const [more, setMore] = useState(false);
+  const [draft, setDraft] = useState(account.name);
   const inUse = s.chosen[agent] === account.id;
   const check = s.checks[`${agent}:${account.id}`];
   const found = signedIn(check);
   const bars = limitsOf(s, agent, account.id).filter(([, percent]) => typeof percent === 'number');
   const busy = Boolean(s.running);
+  const canRename = !busy && draft.trim() !== '' && draft.trim() !== account.name;
   return (
     <div className={inUse ? 'pick on' : 'pick'}>
       <div className="pick-line">
@@ -39,6 +41,10 @@ function AccountRow({ s, agent, account }) {
       </div>
       {more && (
         <div className="pick-manage">
+          <form className="row rename" onSubmit={(e) => { e.preventDefault(); if (canRename) api.renameAccount(agent, account.id, draft.trim()); }}>
+            <input className="grow" aria-label={`Name for ${account.name}`} maxLength={40} value={draft} disabled={busy} onChange={(e) => setDraft(e.target.value)} />
+            <button type="submit" className="primary" disabled={!canRename}>Save name</button>
+          </form>
           <div className="row">
             <LabelSwitch name={`Label for ${account.name}`} value={account.label} disabled={busy} pick={(v) => api.labelAccount(agent, account.id, v)} />
             <button onClick={() => api.signIn(agent, account.id)} disabled={busy}>Sign in</button>

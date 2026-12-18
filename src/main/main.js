@@ -11,6 +11,7 @@ import { fileMarks } from '../core/changes.js';
 import { findServers } from '../core/servers.js';
 import { previewAddress, serverPorts } from '../core/preview.js';
 import { PreviewViews } from './previewView.js';
+import { ClaudePages } from './claudePages.js';
 import { MusicPlayer } from './musicView.js';
 import { Companion } from './companion.js';
 import { PageServers, isPage } from '../core/pageServer.js';
@@ -155,9 +156,9 @@ const shellKey = (p, n) => (Number.isInteger(n) && n >= 1 && n <= MAX_SHELLS ? `
 const shells = new Shells((...args) => pty.spawn(...args), (key, data) => {
   const p = workspace?.active.project;
   const at = key.lastIndexOf('#');
-  const win = BrowserWindow.getAllWindows()[0];
+  const main = win; // not getAllWindows()[0]: Claude's browser has windows of its own
   if (p && key.slice(0, at) === p.key) {
-    if (win && !win.isDestroyed()) win.webContents.send('shell', p.id, Number(key.slice(at + 1)), data);
+    if (main && !main.isDestroyed()) main.webContents.send('shell', p.id, Number(key.slice(at + 1)), data);
     phone?.pushEvent('shell', { id: p.id, n: Number(key.slice(at + 1)), data });
   }
 });
@@ -168,6 +169,12 @@ const previews = new PreviewViews(() => (win && !win.isDestroyed() ? win : null)
   (chatId, info) => { if (win && !win.isDestroyed()) win.webContents.send('preview', chatId, info); },
   (address) => shell.openExternal(address),
   (chatId, name) => { if (win && !win.isDestroyed()) win.webContents.send('preview-key', chatId, name); });
+
+// Claude's browser: one page for each chat, drawn off screen. The window can look at it and pass your clicks to it.
+const claudePages = new ClaudePages({
+  frame: (chatId, frame) => { if (win && !win.isDestroyed()) win.webContents.send('claude-browser-frame', chatId, frame); },
+  info: (chatId, info) => { if (win && !win.isDestroyed()) win.webContents.send('claude-browser-info', chatId, info); },
+});
 
 const toThere = (channel, ...args) => { const w = companion?.win; if (w && !w.isDestroyed()) w.webContents.send(`companion-host-${channel}`, ...args); };
 // The browser while working on another computer. That computer's page decides what it opens, so it has cookies of
@@ -229,6 +236,7 @@ function start() {
     onScreen: (d) => { if (win && !win.isDestroyed()) win.webContents.send('screen', d); phone?.pushEvent('screen', { data: d }); },
     nodePath: process.execPath,
     nodeEnv: { ELECTRON_RUN_AS_NODE: '1' },
+    browserPages: claudePages,
     openSignIn: openSignInWindow,
     notify: (s) => { if (win && !win.isDestroyed()) win.webContents.send('state', s); phone?.pushState(s); },
     onAlert: alertUser,
@@ -400,6 +408,7 @@ function registerIpc() {
     if (problem) throw new Error(problem);
   });
   handle('set-helpers', (on) => workspace.active.setHelpers(on === true));
+  handle('set-browser', (on) => workspace.active.setBrowser(on === true));
   handle('set-auto', async (on) => {
     const controller = workspace.active;
     if (!controller.project || controller.run) return;
@@ -613,6 +622,12 @@ function registerIpc() {
   fromPage('preview-hide', () => previews.hide());
   fromPage('preview-nav', (action) => previews.nav(String(action)));
   fromPage('preview-outside', () => previews.openOutside());
+  // Claude's page for this chat: look at it, pass it your clicks and typing, and send it to a page on this computer.
+  fromPage('claude-browser-state', inProject((p) => claudePages.state(p.id)));
+  fromPage('claude-browser-watch', inProject((p, on) => claudePages.watch(p.id, on === true)));
+  fromPage('claude-browser-input', inProject((p, event) => { claudePages.input(p.id, event); }));
+  fromPage('claude-browser-go', inProject((p, address) => claudePages.go(p.id, String(address))));
+  fromPage('claude-browser-nav', inProject((p, action) => { claudePages.nav(p.id, String(action)); }));
   fromPage('music-show', (box) => music.show(box));
   fromPage('music-bounds', (box) => music.setBounds(box));
   fromPage('music-hide', () => music.hide());
@@ -732,6 +747,7 @@ function registerIpc() {
   handle('choose-model', (agent, id) => workspace.active.chooseModel(String(agent), String(id)));
   handle('choose-effort', (agent, level) => workspace.active.chooseEffort(String(agent), String(level)));
   handle('add-account', (agent, name, label) => workspace.active.addAccount(String(agent), name, label));
+  handle('rename-account', (agent, id, name) => workspace.active.renameAccount(String(agent), String(id), name));
   handle('label-account', (agent, id, label) => workspace.active.labelAccount(String(agent), String(id), label));
   handle('check-account', (agent, id) => { const controller = workspace.active; controller.checkAccount(String(agent), String(id)).catch((e) => { controller.error = e.message; controller.changed(); }); });
   handle('sign-in', (agent, id) => { const controller = workspace.active; controller.signIn(String(agent), String(id)).catch((e) => { controller.error = e.message; controller.changed(); }); });
@@ -787,7 +803,7 @@ function registerIpc() {
 
 app.on('window-all-closed', () => app.quit());
 app.on('will-quit', () => { if (runDir) endRun(runDir); });
-app.on('will-quit', () => { shells.closeAll(); previews.closeAll(); hostPreviews.closeAll(); music.close(); pages.closeAll(); });
+app.on('will-quit', () => { shells.closeAll(); previews.closeAll(); hostPreviews.closeAll(); claudePages.closeAll(); music.close(); pages.closeAll(); });
 app.on('will-quit', () => { if (updating) updates.install(); });
 // Restart is an ordinary close, with its question about a running AI, followed by a new start.
 // Without --startup, which is only for when Windows starts Brewhouse.

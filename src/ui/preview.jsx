@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { MAX_TABS, addTab, dropTab, previewAddress, previewKey, savedTabs, tabFor } from '../core/preview.js';
 import { confirmHere, tell } from './dialog.jsx';
 import { FileMenu } from './fileMenu.jsx';
+import { ClaudePane } from './claudeBrowser.jsx';
+import { NAME } from './labels.js';
 
 import { here as api } from './here.js';
 const hosted = Boolean(window.relaydesk.remote);
@@ -48,6 +50,14 @@ export function Browser({ s, shown, goto, close, chatsOpen, toChat, toEditor, to
   const [ports, setPorts] = useState(null); // servers found in your terminals; null while looking
   const [note, setNote] = useState('');
   const open = Boolean(info?.url || tab.url);
+  // The AI's own browser: a tab of its own after yours, there only while this project has it turned on.
+  // While it is showing, your page is taken off the window and your keys are left alone.
+  const claudeOn = !hosted && s.browserAvailable === true && s.browserAllowed === true;
+  const [claude, setClaude] = useState(null); // what its page is doing
+  const [onClaude, setOnClaude] = useState(false);
+  const claudeShown = claudeOn && onClaude;
+  const inClaude = useRef(false);
+  inClaude.current = claudeShown;
   // The page is drawn over this window, so while a menu or question is open a picture of it stands in.
   const [cover, setCover] = useState(null); // { still, menu: where this part's menu is, or null }
   const picture = useRef('');
@@ -86,6 +96,7 @@ export function Browser({ s, shown, goto, close, chatsOpen, toChat, toEditor, to
   const newTab = () => {
     if (now.current.tabs.length >= MAX_TABS) return setNote(`${MAX_TABS} tabs is the most one project can have. Close one first.`);
     setNote('');
+    setOnClaude(false);
     change((st) => addTab(st, newId));
   };
   const shut = (id) => {
@@ -110,8 +121,16 @@ export function Browser({ s, shown, goto, close, chatsOpen, toChat, toEditor, to
       if (d.url && !d.url.startsWith('data:')) change((st) => ({ ...st, tabs: st.tabs.map((x) => (x.id === t.id ? { ...x, url: d.url, title: d.title && d.title !== d.url ? d.title : (x.url === d.url ? x.title : '') } : x)) }));
     });
   }, [chatId]);
+  useEffect(() => {
+    if (!claudeOn) { setClaude(null); setOnClaude(false); return undefined; }
+    let gone = false;
+    api.stateClaudeBrowser(chatId).then((r) => { if (!gone && r && !r.error) setClaude(r); });
+    const off = api.onClaudeBrowserInfo((id, st) => { if (id === chatId) setClaude(st); });
+    return () => { gone = true; off(); };
+  }, [claudeOn, chatId]);
   useEffect(() => { // a link or file that was clicked
     if (!goto) return;
+    setOnClaude(false); // it opens in your own tab
     const url = previewAddress(goto.address) ?? goto.address;
     const next = change((st) => tabFor(st, url, newId));
     // A file that was open already is read again, as it may have been edited since.
@@ -124,6 +143,7 @@ export function Browser({ s, shown, goto, close, chatsOpen, toChat, toEditor, to
   // Ctrl+Shift+Q is the menu's, so it is not handled twice.
   const act = useRef(() => {});
   act.current = (name) => {
+    if (inClaude.current) return; // these are for your own tabs
     if (name === 'address') focusAddress();
     else if (name === 'newtab') newTab();
     else if (name === 'closetab') shut(now.current.active);
@@ -145,7 +165,7 @@ export function Browser({ s, shown, goto, close, chatsOpen, toChat, toEditor, to
     window.addEventListener('keydown', press, true);
     return () => window.removeEventListener('keydown', press, true);
   }, [shown]);
-  useEffect(() => { if (shown && !open) focusAddress(); }, [shown, open, active]);
+  useEffect(() => { if (shown && !open && !claudeShown) focusAddress(); }, [shown, open, active, claudeShown]);
 
   // The music player's panel, and Brewhouse's own menus and questions, drop over this part too.
   useEffect(() => {
@@ -169,7 +189,7 @@ export function Browser({ s, shown, goto, close, chatsOpen, toChat, toEditor, to
   }, [shown, open]);
   // The page is drawn only while this part is on screen, and follows the box when the window or the chat list changes size.
   useEffect(() => {
-    if (!shown || !open || cover) { api.hidePreview(); return undefined; }
+    if (!shown || !open || cover || claudeShown) { api.hidePreview(); return undefined; }
     show(active, asked.current.has(active) ? null : tab.url);
     asked.current.add(active);
     const move = () => api.boundsPreview(rect());
@@ -177,25 +197,43 @@ export function Browser({ s, shown, goto, close, chatsOpen, toChat, toEditor, to
     watch.observe(box.current);
     window.addEventListener('resize', move);
     return () => { watch.disconnect(); window.removeEventListener('resize', move); };
-  }, [shown, open, chatId, active, Boolean(cover)]);
+  }, [shown, open, chatId, active, Boolean(cover), claudeShown]);
   useEffect(() => () => { api.hidePreview(); }, []); // closing the browser takes its page off the window
+
+  // Back to the chat, the editor and the terminal: at the end of both toolbars.
+  const goButtons = (
+    <div className="browser-go">
+      {!chatsOpen && <button title="Back to the chat" aria-label="Back to the chat" onClick={toChat}>{svg('M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z')}</button>}
+      <button disabled={!s.folder} title="Files and editor (Ctrl+Shift+E)" aria-label="Files and editor" onClick={toEditor}>&lt;/&gt;</button>
+      <button disabled={!s.folder} title={'Terminal (Ctrl+`)'} aria-label="Terminal" onClick={toTerminal}>&gt;_</button>
+    </div>
+  );
 
   return (
     <div className="browser" hidden={!shown}>
       <div className="browser-tabs" role="tablist">
         {strip.map(({ t, gone }) => (
-          <div key={t.id} inert={gone} className={`browser-tab${t.id === active ? ' on' : ''}${gone ? ' out' : born.current.has(t.id) ? ' in' : ''}`}
+          <div key={t.id} inert={gone} className={`browser-tab${t.id === active && !claudeShown ? ' on' : ''}${gone ? ' out' : born.current.has(t.id) ? ' in' : ''}`}
             onAnimationEnd={() => born.current.delete(t.id)} onAuxClick={(e) => { if (e.button === 1) shut(t.id); }}>
-            <button className="pick" role="tab" aria-selected={t.id === active} title={t.url || 'New tab'} onClick={() => { setNote(''); change((st) => ({ ...st, active: t.id })); }}>
+            <button className="pick" role="tab" aria-selected={t.id === active && !claudeShown} title={t.url || 'New tab'} onClick={() => { setNote(''); setOnClaude(false); change((st) => ({ ...st, active: t.id })); }}>
               <b className="fav" aria-hidden="true" style={{ background: COLOURS[parseInt(hash(short(t.url).split('/')[0]), 36) % COLOURS.length] }}>{t.url ? nameOf(t)[0].toUpperCase() : ''}</b>
               <span>{nameOf(t)}</span>
             </button>
             <button className="shut" title="Close tab (Ctrl+W)" aria-label={`Close ${nameOf(t)}`} onClick={() => shut(t.id)}>✕</button>
           </div>
         ))}
+        {claudeOn && (
+          <div className={`browser-tab claude${claudeShown ? ' on' : ''}`}>
+            <button className="pick" role="tab" aria-selected={claudeShown} title={`${NAME.claude}’s own browser`} onClick={() => { setNote(''); setOnClaude(true); }}>
+              <b className="fav" aria-hidden="true">☕</b>
+              <span>{NAME.claude}’s browser</span>
+              {claude?.busy && <i className="live" title={`${NAME.claude} is using it`} />}
+            </button>
+          </div>
+        )}
         <button className="add" title="New tab (Ctrl+T)" aria-label="New tab" onClick={newTab}>+</button>
       </div>
-      <div className="browser-bar">
+      <div className="browser-bar" hidden={claudeShown}>
         <button className="nav" disabled={!info?.back} title="Back (Alt+Left)" aria-label="Back" onClick={() => api.navPreview('back')}>{svg('M19 12H5m6-6-6 6 6 6')}</button>
         <button className="nav" disabled={!info?.forward} title="Forward (Alt+Right)" aria-label="Forward" onClick={() => api.navPreview('forward')}>{svg('M5 12h14m-6-6 6 6-6 6')}</button>
         <button className="nav" disabled={!open} title={info?.loading ? 'Stop' : 'Reload (Ctrl+R)'} aria-label={info?.loading ? 'Stop' : 'Reload'} onClick={() => api.navPreview(info?.loading ? 'stop' : 'reload')}>{svg(info?.loading ? 'M6 6l12 12M18 6 6 18' : 'M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5')}</button>
@@ -210,13 +248,9 @@ export function Browser({ s, shown, goto, close, chatsOpen, toChat, toEditor, to
         </form>
         {s.approval ? <button className="needs" onClick={toChat}>An AI needs your answer</button> : s.running ? <span className="muted">An AI is working…</span> : null}
         <button className="nav" title="More" aria-label="More" aria-haspopup="menu" onClick={more}>{svg('M5 12h.01M12 12h.01M19 12h.01')}</button>
-        <div className="browser-go">
-          {!chatsOpen && <button title="Back to the chat" aria-label="Back to the chat" onClick={toChat}>{svg('M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z')}</button>}
-          <button disabled={!s.folder} title="Files and editor (Ctrl+Shift+E)" aria-label="Files and editor" onClick={toEditor}>&lt;/&gt;</button>
-          <button disabled={!s.folder} title={'Terminal (Ctrl+`)'} aria-label="Terminal" onClick={toTerminal}>&gt;_</button>
-        </div>
+        {goButtons}
       </div>
-      {!hosted && <div className="browser-servers">
+      {!hosted && <div className="browser-servers" hidden={claudeShown}>
         <span>Servers in your terminals:</span>
         {ports === null ? <span>looking…</span> : ports.length ? ports.map((port) => (
           <button key={port} className={info?.url?.startsWith(`http://localhost:${port}`) ? 'on' : ''} onClick={() => go(`localhost:${port}`)}>localhost:{port}</button>
@@ -224,9 +258,9 @@ export function Browser({ s, shown, goto, close, chatsOpen, toChat, toEditor, to
         <span className="grow" />
         <button className="plain" onClick={look}>Look again</button>
       </div>}
-      {note && <p className="browser-note">{note}</p>}
+      {note && <p className="browser-note" hidden={claudeShown}>{note}</p>}
       {cover?.menu && <FileMenu at={cover.menu} items={[['Clear browsing data…', clear]]} close={() => menuGone.current()} />}
-      <div className="browser-box" ref={box}>
+      <div className="browser-box" ref={box} hidden={claudeShown}>
         {cover?.still && <img className="browser-still" src={cover.still} alt="" />}
         {!open && (
           <div className="browser-empty">
@@ -235,6 +269,7 @@ export function Browser({ s, shown, goto, close, chatsOpen, toChat, toEditor, to
           </div>
         )}
       </div>
+      {claudeShown && <ClaudePane chatId={chatId} active={shown} info={claude} name={NAME.claude} trailing={goButtons} />}
     </div>
   );
 }
